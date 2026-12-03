@@ -157,12 +157,13 @@ function Get-GuiRotinaPorFunc {
     return $null
 }
 
-# Níveis: 'erro', 'aviso', 'sucesso' ou 'info'. Lê a tag [Type] que o Write-Log grava.
+# Níveis: 'erro', 'aviso', 'sucesso' ou 'info'. Lê a tag que o Write-Log grava (em português:
+# [ERRO], [CRÍTICO], [AVISO], [SUCESSO]) e também as tags em inglês usadas pela própria GUI.
 function ConvertTo-GuiNivelLog {
     param([string]$Linha)
-    if ($Linha -match '\[(Critical|Error)\]') { return 'erro' }
-    if ($Linha -match '\[Warning\]')          { return 'aviso' }
-    if ($Linha -match '\[Success\]')          { return 'sucesso' }
+    if ($Linha -match '\[(Critical|Error|ERRO|CRÍTICO)\]')  { return 'erro' }
+    if ($Linha -match '\[(Warning|AVISO)\]')                { return 'aviso' }
+    if ($Linha -match '\[(Success|SUCESSO)\]')              { return 'sucesso' }
     return 'info'
 }
 
