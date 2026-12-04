@@ -18,6 +18,7 @@ Repositório PÚBLICO `RegnonMolina/Colegio`, clone oficial em `C:\Dev\Colegio`.
 - `ConvertTo-GuiTemaV2` traduz os nomes v2 (`Paper`, `Surface`, `Crit`...) para os recursos que o XAML usa (`Bg`, `Panel`, `Danger`...); `Set-GuiTokens` aplica cores e a sombra do cartão (`CartaoEfeito`).
 - Estilos com gatilhos de hover e foco ficam em `$global:GuiEstilosXaml` (botões, campos e itens de lista). ComboBox e CheckBox usam o modelo padrão do WPF (sem hover próprio).
 - Alto contraste não vem do v2 (exceção de acessibilidade). Ícone da janela usa sempre o acento claro `#0f5c56`.
+- Botão de ação perigosa: estilo próprio `BotaoPerigoso` (fundo `Danger`, texto `OnCrit`, hover só por opacidade, nunca vira verde); `New-GuiBotao -Perigoso`. O runspace de fundo (`New-GuiWorkerRunspace`) recebe `GuiTokensV2`, senão os diálogos perdem a FontFamily.
 
 ## Validação obrigatória antes de publicar
 Todos os `.ps1` devem passar no parser do PowerShell sem erro:
