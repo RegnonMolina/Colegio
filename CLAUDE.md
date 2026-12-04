@@ -13,6 +13,12 @@ Repositório PÚBLICO `RegnonMolina/Colegio`, clone oficial em `C:\Dev\Colegio`.
 - `Apps.example.json` e `WiFi.local.example.json`: modelos de configuração local.
 - `CHANGELOG.md` e `README.md`: histórico e uso.
 
+## Visual (padrão v2, desde 03/12/2026)
+- Fonte dos valores: `_PADRAO_V2/gerados/tokens.psd1` (repositório Planilha_Mestra, `tokens-v2.json`). O `Gui.ps1` é baixado sozinho via `irm | iex` e não pode ler arquivo do disco, então o bloco `TOKENS:START/END` no topo do `Gui.ps1` é uma **cópia** do psd1. Mudou o token? Regerar lá e copiar o bloco para cá; nunca inventar hex no `Gui.ps1`.
+- `ConvertTo-GuiTemaV2` traduz os nomes v2 (`Paper`, `Surface`, `Crit`...) para os recursos que o XAML usa (`Bg`, `Panel`, `Danger`...); `Set-GuiTokens` aplica cores e a sombra do cartão (`CartaoEfeito`).
+- Estilos com gatilhos de hover e foco ficam em `$global:GuiEstilosXaml` (botões, campos e itens de lista). ComboBox e CheckBox usam o modelo padrão do WPF (sem hover próprio).
+- Alto contraste não vem do v2 (exceção de acessibilidade). Ícone da janela usa sempre o acento claro `#0f5c56`.
+
 ## Validação obrigatória antes de publicar
 Todos os `.ps1` devem passar no parser do PowerShell sem erro:
 

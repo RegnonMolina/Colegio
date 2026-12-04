@@ -26,7 +26,8 @@
 #  - Atalhos: Ctrl+F foca a busca; Enter executa a ação selecionada (fora de campos de
 #    texto); Ctrl+Enter executa de qualquer lugar; Esc fecha.
 #  - Temas: Automático (segue o Windows), Claro, Escuro e Alto contraste. Cores em um
-#    único lugar ($global:GuiTemas). Cor principal verde-petróleo #0f5c56.
+#    único lugar ($global:GuiTemas), derivado dos tokens do padrão visual v2 (bloco
+#    TOKENS:START/END abaixo). Cor principal verde-petróleo #0f5c56 (claro) e #4fb3a9 (escuro).
 #  - Todo manipulador de evento (Click, SelectionChanged, TextChanged, etc.) tem
 #    try/catch com Show-GuiHandlerError.
 #  - Parâmetros por ação com campos dinâmicos (pastas, arquivos, senha mascarada),
@@ -44,12 +45,58 @@ Add-Type -AssemblyName System.Drawing        -ErrorAction SilentlyContinue  # ge
 # Tokens de cor: ÚNICO lugar onde as cores são definidas. A janela e os diálogos
 # leem estes valores via DynamicResource, então trocar o tema não exige mexer em XAML.
 # Globais (e não $script:) para o runspace de fundo enxergar os mesmos valores.
+#
+# Padrão visual v2 (DESIGN.md seções 3 e 11.5). Este arquivo é baixado sozinho do GitHub
+# (irm | iex), então não lê tokens.psd1 do disco: o bloco abaixo é uma CÓPIA dos valores de
+# _PADRAO_V2/gerados/tokens.psd1 (Planilha_Mestra, versão 2.0.0), só dos tokens que a GUI usa.
+# Para atualizar: copiar do psd1 gerado, nunca inventar valor aqui.
 # ----------------------------------------------------------------------------
+# TOKENS:START (copiado de tokens.psd1 v2.0.0)
+$global:GuiTokensV2 = @{
+    Versao = '2.0.0'
+    Fonte  = 'Google Sans, Segoe UI'
+    Claro = @{
+        Paper = '#f3f5f2'; Surface = '#ffffff'; Surface2 = '#e8ece8'
+        Ink = '#16211f'; Ink2 = '#44534f'; Line = '#d3dbd6'; LineCtl = '#7d8c86'
+        Accent = '#0f5c56'; AccentStrong = '#0a4642'; AccentSoft = '#dceae7'; OnAccent = '#ffffff'
+        Good = '#2c7341'; GoodSoft = '#e2f1e6'; Attn = '#855400'; AttnSoft = '#f8ecd2'
+        Crit = '#b3261e'; CritSoft = '#fbe4e1'; Info = '#2b568c'; InfoSoft = '#e3ecf7'
+        OnCrit = '#ffffff'; Sombra = $true
+    }
+    Escuro = @{
+        Paper = '#141b1a'; Surface = '#1b2422'; Surface2 = '#232e2b'
+        Ink = '#e9efec'; Ink2 = '#b4c2bd'; Line = '#2c3835'; LineCtl = '#5f766e'
+        Accent = '#4fb3a9'; AccentStrong = '#7ecec4'; AccentSoft = '#1e3532'; OnAccent = '#07201c'
+        Good = '#6fcf8a'; GoodSoft = '#1c3326'; Attn = '#e3b54f'; AttnSoft = '#35290f'
+        Crit = '#f08a80'; CritSoft = '#3a1f1c'; Info = '#8db6e8'; InfoSoft = '#1d2c42'
+        OnCrit = '#2a0a08'; Sombra = $false
+    }
+}
+# TOKENS:END
+
+# Converte um tema v2 para os nomes de recurso que o XAML da GUI já usa (Bg, Panel, Ink...).
+# Nomes novos: BorderCtl (borda de controle), AccentStrong, AccentSoft e os fundos suaves de estado.
+function ConvertTo-GuiTemaV2 {
+    param($T)
+    return @{
+        Bg='' + $T.Paper; Panel='' + $T.Surface; PanelDark='' + $T.Surface2
+        Ink='' + $T.Ink; Muted='' + $T.Ink2; Border='' + $T.Line; BorderCtl='' + $T.LineCtl
+        Accent='' + $T.Accent; AccentInk='' + $T.OnAccent; AccentStrong='' + $T.AccentStrong
+        AccentSoft='' + $T.AccentSoft; Selecao='' + $T.AccentSoft
+        Danger='' + $T.Crit; DangerSoft='' + $T.CritSoft; OnCrit='' + $T.OnCrit
+        Sucesso='' + $T.Good; SucessoSoft='' + $T.GoodSoft
+        Aviso='' + $T.Attn; AvisoSoft='' + $T.AttnSoft
+        Func='' + $T.Info; FuncSoft='' + $T.InfoSoft
+        Sombra=[bool]$T.Sombra
+    }
+}
+
 $global:GuiTemas = @{
-    Escuro        = @{ Bg='#0f1419'; Panel='#161b22'; PanelDark='#0d1117'; Ink='#e6edf3'; Muted='#9aa4ad'; Border='#30363d'; Accent='#0f5c56'; AccentInk='#ffffff'; Selecao='#173f3b'; Danger='#f85149'; Sucesso='#3fb950'; Aviso='#d29922'; Func='#58a6ff' }
-    Claro         = @{ Bg='#f3f6f5'; Panel='#ffffff'; PanelDark='#e9f0ee'; Ink='#1b2b29'; Muted='#5a6b68'; Border='#d3dfdc'; Accent='#0f5c56'; AccentInk='#ffffff'; Selecao='#d6ebe8'; Danger='#c62828'; Sucesso='#1a7f37'; Aviso='#9a6700'; Func='#146c94' }
-    # Alto contraste: leitura em qualquer luz (acessibilidade). Destaque em amarelo para ficar visível.
-    AltoContraste = @{ Bg='#000000'; Panel='#000000'; PanelDark='#000000'; Ink='#ffffff'; Muted='#e0e0e0'; Border='#ffffff'; Accent='#ffcc00'; AccentInk='#000000'; Selecao='#333300'; Danger='#ff5c5c'; Sucesso='#5cff8a'; Aviso='#ffd866'; Func='#7fd4ff' }
+    Escuro = ConvertTo-GuiTemaV2 $global:GuiTokensV2.Escuro
+    Claro  = ConvertTo-GuiTemaV2 $global:GuiTokensV2.Claro
+    # Alto contraste: leitura em qualquer luz (acessibilidade). Exceção declarada: não vem do v2.
+    # Destaque em amarelo para ficar visível.
+    AltoContraste = @{ Bg='#000000'; Panel='#000000'; PanelDark='#000000'; Ink='#ffffff'; Muted='#e0e0e0'; Border='#ffffff'; BorderCtl='#ffffff'; Accent='#ffcc00'; AccentInk='#000000'; AccentStrong='#ffe066'; AccentSoft='#333300'; Selecao='#333300'; Danger='#ff5c5c'; DangerSoft='#000000'; OnCrit='#000000'; Sucesso='#5cff8a'; SucessoSoft='#000000'; Aviso='#ffd866'; AvisoSoft='#000000'; Func='#7fd4ff'; FuncSoft='#000000'; Sombra=$false }
 }
 
 # Ordem das rotinas nos cartões de status (alfabética). Chave = rótulo do cartão; valor = Função do catálogo.
@@ -420,27 +467,45 @@ $global:GuiEstilosXaml = @'
     <Setter Property="FontSize" Value="{DynamicResource FSBody}"/>
     <Setter Property="Margin" Value="0,3"/>
   </Style>
+  <!-- Campo: borda de controle (BorderCtl); hover e foco em Accent (gatilhos do padrão v2). -->
   <Style TargetType="TextBox">
     <Setter Property="Background" Value="{DynamicResource PanelDark}"/>
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
     <Setter Property="CaretBrush" Value="{DynamicResource Ink}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderCtl}"/>
+    <Setter Property="BorderThickness" Value="1"/>
     <Setter Property="FontSize" Value="{DynamicResource FSBody}"/>
     <Setter Property="Padding" Value="8,5"/>
     <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="TextBox">
+          <Border x:Name="Raiz" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" SnapsToDevicePixels="True">
+            <ScrollViewer x:Name="PART_ContentHost" Focusable="False" Padding="{TemplateBinding Padding}"
+                          HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Raiz" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Raiz" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
   <Style TargetType="PasswordBox">
     <Setter Property="Background" Value="{DynamicResource PanelDark}"/>
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
     <Setter Property="CaretBrush" Value="{DynamicResource Ink}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderCtl}"/>
     <Setter Property="FontSize" Value="{DynamicResource FSBody}"/>
     <Setter Property="Padding" Value="8,5"/>
   </Style>
   <Style TargetType="ComboBox">
     <Setter Property="Background" Value="{DynamicResource PanelDark}"/>
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderCtl}"/>
     <Setter Property="FontSize" Value="{DynamicResource FSBody}"/>
   </Style>
   <Style TargetType="ComboBoxItem">
@@ -457,47 +522,90 @@ $global:GuiEstilosXaml = @'
   <Style TargetType="ListBoxItem">
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
     <Setter Property="Padding" Value="8,5"/>
-    <Style.Triggers>
-      <Trigger Property="IsSelected" Value="True">
-        <Setter Property="Background" Value="{DynamicResource Selecao}"/>
-      </Trigger>
-    </Style.Triggers>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="BorderBrush" Value="Transparent"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ListBoxItem">
+          <Border x:Name="Raiz" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="2" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Raiz" Property="Background" Value="{DynamicResource PanelDark}"/></Trigger>
+            <Trigger Property="IsSelected" Value="True"><Setter TargetName="Raiz" Property="Background" Value="{DynamicResource Selecao}"/></Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Raiz" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
   <Style x:Key="BotaoPrimario" TargetType="Button">
     <Setter Property="Background" Value="{DynamicResource Accent}"/>
     <Setter Property="Foreground" Value="{DynamicResource AccentInk}"/>
-    <Setter Property="BorderThickness" Value="0"/>
-    <Setter Property="Padding" Value="16,8"/>
+    <Setter Property="BorderBrush" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="2"/>
+    <Setter Property="Padding" Value="14,6"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
     <Setter Property="FontSize" Value="{DynamicResource FSBody}"/>
     <Setter Property="Cursor" Value="Hand"/>
-    <Style.Triggers>
-      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
-    </Style.Triggers>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Raiz" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Raiz" Property="Background" Value="{DynamicResource AccentStrong}"/></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Raiz" Property="Background" Value="{DynamicResource AccentStrong}"/></Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Raiz" Property="BorderBrush" Value="{DynamicResource Ink}"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
   <Style x:Key="BotaoSecundario" TargetType="Button">
     <Setter Property="Background" Value="{DynamicResource Panel}"/>
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderCtl}"/>
     <Setter Property="BorderThickness" Value="1"/>
     <Setter Property="Padding" Value="12,6"/>
     <Setter Property="FontSize" Value="{DynamicResource FSBody}"/>
     <Setter Property="Cursor" Value="Hand"/>
-    <Style.Triggers>
-      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
-    </Style.Triggers>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Raiz" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Raiz" Property="Background" Value="{DynamicResource PanelDark}"/>
+              <Setter TargetName="Raiz" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Raiz" Property="Background" Value="{DynamicResource AccentSoft}"/></Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="Raiz" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+              <Setter TargetName="Raiz" Property="BorderThickness" Value="2"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
   <Style x:Key="Cartao" TargetType="Border">
     <Setter Property="Background" Value="{DynamicResource Panel}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
     <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="CornerRadius" Value="10"/>
+    <Setter Property="CornerRadius" Value="8"/>
     <Setter Property="Padding" Value="12"/>
-    <Setter Property="Effect">
-      <Setter.Value>
-        <DropShadowEffect BlurRadius="14" ShadowDepth="2" Opacity="0.22" Color="#000000"/>
-      </Setter.Value>
-    </Setter>
+    <!-- Sombra só no tema claro; no escuro a borda faz o trabalho (recurso CartaoEfeito, ver Set-GuiTokens). -->
+    <Setter Property="Effect" Value="{DynamicResource CartaoEfeito}"/>
   </Style>
   <Style x:Key="Divisor" TargetType="GridSplitter">
     <Setter Property="Background" Value="{DynamicResource Border}"/>
@@ -515,7 +623,7 @@ $script:GuiXaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Script Supremo de Manutenção" Height="800" Width="1140" MinWidth="860" MinHeight="600"
-        WindowStartupLocation="CenterScreen" Background="{DynamicResource Bg}" FontFamily="Segoe UI">
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource Bg}" FontFamily="Google Sans, Segoe UI">
   <Grid Margin="16">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto"/>
@@ -725,8 +833,24 @@ function Set-GuiTokens {
     $conv = New-Object System.Windows.Media.BrushConverter
     foreach ($k in $Tema.Keys) {
         if ($k -eq 'Nome') { continue }
+        if ($Tema[$k] -isnot [string]) { continue }   # só cores; Sombra (bool) é tratada abaixo
         try { $Recursos[$k] = $conv.ConvertFromString([string]$Tema[$k]) } catch { }
     }
+    # Sombra do cartão (padrão v2 seção 3.6): leve no claro, nenhuma no escuro e no alto contraste.
+    try {
+        $ef = New-Object System.Windows.Media.Effects.DropShadowEffect
+        $ef.Direction = 270
+        $ef.ShadowDepth = 1
+        $ef.BlurRadius = 8
+        if ($Tema['Sombra']) {
+            $ef.Color = [System.Windows.Media.ColorConverter]::ConvertFromString([string]$Tema['Ink'])
+            $ef.Opacity = 0.16
+        } else {
+            $ef.Opacity = 0
+        }
+        $ef.Freeze()
+        $Recursos['CartaoEfeito'] = $ef.psobject.BaseObject   # sem o invólucro PSObject, que o WPF não converte para Effect
+    } catch { }
 }
 
 function Set-GuiTamanhoFonte {
@@ -769,7 +893,7 @@ function New-GuiJanela {
     $win.MinWidth = 360
     $win.MinHeight = 220
     $win.ResizeMode = 'CanResizeWithGrip'
-    $win.FontFamily = New-Object System.Windows.Media.FontFamily('Segoe UI')
+    $win.FontFamily = New-Object System.Windows.Media.FontFamily($global:GuiTokensV2.Fonte)
     if ($Dono) {
         $win.Owner = $Dono
         $win.WindowStartupLocation = 'CenterOwner'
@@ -1291,7 +1415,7 @@ function New-GuiCard {
     [void]$sp.Children.Add($t2)
 
     $badge = New-Object System.Windows.Controls.Border
-    $badge.CornerRadius = '8'
+    $badge.CornerRadius = '12'   # selo em pílula (padrão v2)
     $badge.Padding = '8,2'
     $badge.Margin = '0,8,0,0'
     $badge.HorizontalAlignment = 'Left'
@@ -1300,15 +1424,20 @@ function New-GuiCard {
     $t3.FontSize = 12
     $t3.FontWeight = 'SemiBold'
     switch ([string]$(if ($Registro) { $Registro.Resultado } else { '' })) {
-        'sucesso' { $t3.Text = 'Sucesso'; $t3.Foreground = $conv.ConvertFromString([string]$Tema.Sucesso) }
-        'aviso'   { $t3.Text = 'Aviso';   $t3.Foreground = $conv.ConvertFromString([string]$Tema.Aviso) }
-        'erro'    { $t3.Text = 'Erro';    $t3.Foreground = $conv.ConvertFromString([string]$Tema.Danger) }
+        'sucesso' { $t3.Text = 'Sucesso'; $t3.Foreground = $conv.ConvertFromString([string]$Tema.Sucesso); if ($Tema.SucessoSoft) { $badge.Background = $conv.ConvertFromString([string]$Tema.SucessoSoft) } }
+        'aviso'   { $t3.Text = 'Aviso';   $t3.Foreground = $conv.ConvertFromString([string]$Tema.Aviso);   if ($Tema.AvisoSoft)   { $badge.Background = $conv.ConvertFromString([string]$Tema.AvisoSoft) } }
+        'erro'    { $t3.Text = 'Erro';    $t3.Foreground = $conv.ConvertFromString([string]$Tema.Danger);  if ($Tema.DangerSoft)  { $badge.Background = $conv.ConvertFromString([string]$Tema.DangerSoft) } }
         default   { $t3.Text = 'Sem registro'; $t3.Foreground = $Janela.FindResource('Muted') }
     }
     $badge.Child = $t3
     [void]$sp.Children.Add($badge)
     $card.Child = $sp
 
+    # Hover do cartão (clicável): borda em Accent; ao sair volta à borda do estilo.
+    $bordaPadrao = $Janela.FindResource('Border')
+    $bordaHover  = $Janela.FindResource('Accent')
+    $card.Add_MouseEnter({ param($s, $e) try { $s.BorderBrush = $bordaHover } catch { } }.GetNewClosure())
+    $card.Add_MouseLeave({ param($s, $e) try { $s.BorderBrush = $bordaPadrao } catch { } }.GetNewClosure())
     $card.Add_MouseLeftButtonUp({ param($s, $e)
         try { & $SelecionarAcao ([string]$s.Tag) }
         catch { Show-GuiHandlerError -Contexto 'Abrir ação pelo cartão' -ErroObj $_ }
@@ -1365,7 +1494,7 @@ function Invoke-MaintenanceGuiWindow {
                  else { '' }
     $window.Title = "Script Supremo de Manutenção$versaoTxt | Colégio Mundo do Saber"
     try {
-        $iconPath = Get-GuiAppIconPath -AccentHex $tema.Accent
+        $iconPath = Get-GuiAppIconPath -AccentHex $global:GuiTokensV2.Claro.Accent
         if ($iconPath -and (Test-Path -LiteralPath $iconPath)) {
             $bmpIcone = New-Object System.Windows.Media.Imaging.BitmapImage
             $bmpIcone.BeginInit()
