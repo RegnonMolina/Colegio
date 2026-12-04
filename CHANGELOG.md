@@ -4,6 +4,12 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/).
 
 ## [Não lançado] - GUI repaginada
 
+### Padrão visual v2 na GUI
+- **Tokens v2 no `Gui.ps1`:** `$global:GuiTemas` (Claro e Escuro) agora deriva do bloco `TOKENS:START/END`, cópia de `_PADRAO_V2/gerados/tokens.psd1` v2.0.0 (Planilha_Mestra). Neutros esverdeados no lugar do azul acinzentado do GitHub, acento escuro clareado para `#4fb3a9` (antes ficava `#0f5c56` e perdia contraste), estados `Good`, `Attn`, `Crit` e `Info` do padrão. Alto contraste continua como exceção.
+- **Hover, foco e pressionado:** botões, campos e itens de lista ganharam `ControlTemplate` com gatilhos (hover em `Accent`, foco com borda de 2 px, pressionado em `AccentSoft`/`AccentStrong`). Cartões de status mudam a borda no hover.
+- **Forma:** raio 8 px nos cartões, 6 px em botões e campos, selo em pílula com fundo suave por estado; sombra só no tema claro (recurso `CartaoEfeito`). Fonte `Google Sans, Segoe UI` (cai para Segoe UI nas máquinas sem Google Sans).
+- Nenhuma ação de manutenção foi tocada.
+
 ### Barra de progresso real na GUI (compressor de vídeos)
 - **`Compress-Videos` agora informa o andamento:** lê o progresso do ffmpeg (`-progress pipe:1`) e calcula o percentual pela duração do vídeo. Vai para a barra (`Write-Progress`, via `Grant-WriteProgress`) e para o log a cada 10%, com estimativa de tempo restante (ex.: `aula.mp4 : 40% (faltam ~01:12)`).
 - **GUI (`Gui.ps1`):** o timer de 700 ms lê o último `Write-Progress` do runspace e troca a barra de animada (indeterminada) para percentual real; o texto de status mostra a etapa. Sem progresso emitido, segue animada como antes. Barra mais alta (6 para 10 px). Vale para qualquer função que use `Grant-WriteProgress` (mais de 180 chamadas existentes).
