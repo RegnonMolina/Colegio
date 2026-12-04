@@ -567,6 +567,32 @@ $global:GuiEstilosXaml = @'
       </Setter.Value>
     </Setter>
   </Style>
+  <Style x:Key="BotaoPerigoso" TargetType="Button">
+    <Setter Property="Background" Value="{DynamicResource Danger}"/>
+    <Setter Property="Foreground" Value="{DynamicResource OnCrit}"/>
+    <Setter Property="BorderBrush" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="2"/>
+    <Setter Property="Padding" Value="14,6"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="FontSize" Value="{DynamicResource FSBody}"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Raiz" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Raiz" Property="Opacity" Value="0.88"/></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Raiz" Property="Opacity" Value="0.75"/></Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Raiz" Property="BorderBrush" Value="{DynamicResource Ink}"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
   <Style x:Key="BotaoSecundario" TargetType="Button">
     <Setter Property="Background" Value="{DynamicResource Panel}"/>
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
@@ -874,12 +900,12 @@ function Set-GuiAppearance {
 # Janelas de diálogo (código, sem XAML fixo): mesmo tema e estilos da janela principal
 # ----------------------------------------------------------------------------
 function New-GuiBotao {
-    param($Janela, [string]$Texto, [switch]$Primario)
+    param($Janela, [string]$Texto, [switch]$Primario, [switch]$Perigoso)
     $b = New-Object System.Windows.Controls.Button
     $b.Content = $Texto
     $b.MinWidth = 96
     $b.Margin = '8,0,0,0'
-    $b.Style = $Janela.FindResource($(if ($Primario) { 'BotaoPrimario' } else { 'BotaoSecundario' }))
+    $b.Style = $Janela.FindResource($(if ($Perigoso) { 'BotaoPerigoso' } elseif ($Primario) { 'BotaoPrimario' } else { 'BotaoSecundario' }))
     return $b
 }
 
@@ -893,7 +919,7 @@ function New-GuiJanela {
     $win.MinWidth = 360
     $win.MinHeight = 220
     $win.ResizeMode = 'CanResizeWithGrip'
-    $win.FontFamily = New-Object System.Windows.Media.FontFamily($global:GuiTokensV2.Fonte)
+    $win.FontFamily = New-Object System.Windows.Media.FontFamily($(if ($global:GuiTokensV2) { $global:GuiTokensV2.Fonte } else { 'Google Sans, Segoe UI' }))
     if ($Dono) {
         $win.Owner = $Dono
         $win.WindowStartupLocation = 'CenterOwner'
@@ -1086,9 +1112,8 @@ function Show-GuiConfirmacao {
     $rodape.Margin = '0,14,0,0'
     $bCancelar = New-GuiBotao -Janela $win -Texto 'Cancelar'
     $bCancelar.IsCancel = $true
-    $bOk = New-GuiBotao -Janela $win -Texto $TextoBotao -Primario
+    $bOk = New-GuiBotao -Janela $win -Texto $TextoBotao -Primario -Perigoso:$Perigosa
     $bOk.IsDefault = $true
-    if ($Perigosa) { $bOk.SetResourceReference([System.Windows.Controls.Button]::BackgroundProperty, 'Danger') }
     [void]$rodape.Children.Add($bCancelar)
     [void]$rodape.Children.Add($bOk)
     [System.Windows.Controls.Grid]::SetRow($rodape, 1)
@@ -1358,7 +1383,7 @@ function New-GuiWorkerRunspace {
     }
     $iss.Commands.Add((New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry('Read-Host', (Get-Item Function:\Read-GuiHost).Definition)))
     $iss.Commands.Add((New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry('Show-CheckboxPicker', (Get-Item Function:\Show-GuiCheckboxPicker).Definition)))
-    foreach ($vn in 'ScriptConfig','IsWindows11','defaultColors','GuiTemas','GuiEstilosXaml') {
+    foreach ($vn in 'ScriptConfig','IsWindows11','defaultColors','GuiTemas','GuiEstilosXaml','GuiTokensV2') {
         $v = Get-Variable -Name $vn -Scope Global -ErrorAction SilentlyContinue
         if ($v) { $iss.Variables.Add((New-Object System.Management.Automation.Runspaces.SessionStateVariableEntry($vn, $v.Value, ''))) }
     }
