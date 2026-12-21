@@ -183,10 +183,9 @@ function Set-GuiRotinaStatus {
 }
 
 function Get-GuiRotinaPorFunc {
-    param([string]$Func)
-    $rotinas = Get-GuiRotinas
-    foreach ($k in $rotinas.Keys) {
-        if ($rotinas[$k] -eq $Func) { return $k }
+    param([string]$Func, [Parameter(Mandatory)]$Rotinas)
+    foreach ($k in $Rotinas.Keys) {
+        if ($Rotinas[$k] -eq $Func) { return $k }
     }
     return $null
 }
@@ -195,12 +194,16 @@ function Get-GuiRotinaPorFunc {
 # [ERRO], [CRÍTICO], [AVISO], [SUCESSO]) e também as tags em inglês usadas pela própria GUI.
 function ConvertTo-GuiNivelLog {
     param([string]$Linha)
-    # Tags vêm da tabela do principal (Type em inglês + tag em português), por nível da GUI.
-    $niveis = Get-SupremoNiveisLog
-    foreach ($par in @(@('erro', 'Critical', 'Error'), @('aviso', 'Warning'), @('sucesso', 'Success'))) {
-        $tags = foreach ($n in $niveis) { if ($n.Type -in $par[1..($par.Count - 1)]) { $n.Type; $n.Tag } }
-        if ($Linha -match ('\[(' + ($tags -join '|') + ')\]')) { return $par[0] }
+    # Regras montadas uma única vez (por runspace) a partir da coluna Gui da tabela do principal:
+    # para cada nível, as tags em inglês (Type) e em português (Tag).
+    if (-not $script:GuiRegexNivel) {
+        $niveis = @(Get-SupremoNiveisLog)
+        $script:GuiRegexNivel = @(foreach ($gui in 'erro', 'aviso', 'sucesso') {
+            $tags = foreach ($n in $niveis) { if ($n.Gui -eq $gui) { [regex]::Escape($n.Type); [regex]::Escape($n.Tag) } }
+            [pscustomobject]@{ Nivel = $gui; Regex = [regex]::new('\[(' + ($tags -join '|') + ')\]', 'IgnoreCase, CultureInvariant') }
+        })
     }
+    foreach ($regra in $script:GuiRegexNivel) { if ($regra.Regex.IsMatch($Linha)) { return $regra.Nivel } }
     return 'info'
 }
 
@@ -266,10 +269,12 @@ function Get-GuiActionCatalog {
     Get-SupremoAcoes -SemApps:$SemApps
 }
 
-# Ordem das rotinas nos cartões de status (alfabética). Chave = rótulo do cartão (campo Cartao do catálogo); valor = Função.
+# Rotinas dos cartões de status, na ordem alfabética do rótulo, a partir do catálogo já carregado.
+# Chave = rótulo do cartão (campo Cartao do catálogo); valor = Função.
 function Get-GuiRotinas {
+    param([Parameter(Mandatory)][object[]]$Catalogo)
     $rotinas = [ordered]@{}
-    foreach ($a in (Get-GuiActionCatalog -SemApps | Where-Object { $_.Cartao } | Sort-Object Cartao)) { $rotinas[$a.Cartao] = $a.Func }
+    foreach ($a in ($Catalogo | Where-Object { $_.Cartao } | Sort-Object Cartao)) { $rotinas[$a.Cartao] = $a.Func }
     return $rotinas
 }
 
@@ -765,7 +770,6 @@ function New-GuiJanela {
     return $win
 }
 
-# Janela de checkbox ÚNICA do GUI: bloatware, apps, portáteis e impressoras.
 # Componente único de checkbox do GUI: usado nas janelas de seleção, nos parâmetros "sim/não"
 # e (via GuiAcaoItem, no DataTemplate da lista de ações) em todas as listas.
 function New-GuiCheckBox {
@@ -1355,14 +1359,15 @@ function Invoke-MaintenanceGuiWindow {
 
     $st = @{
         Worker=$null; PS=$null; Handle=$null; Cronometro=$null; StatusBase=''
-        LogPath=(Join-Path 'C:\ScriptsLogs' "$env:COMPUTERNAME-ScriptLog.log"); LogPos=0; Pendente=''
+        LogPath=(Get-SupremoLogAtual); LogPos=0; Pendente=''
         Linhas=(New-Object System.Collections.Generic.List[object]); RunInicio=0; FiltroNivel='todos'
         Selecao=$null; Acao=$null; ParamControls=@{}; TemaAtual=$tema; Prefs=$prefs
         # Fila de execução (ações marcadas, em sequência) e contadores do resultado geral
         Fila=(New-Object System.Collections.Generic.List[object]); FilaIdx=0; FilaSimular=$false
         FilaTotal=0; FilaOk=0; FilaErros=0; FilaAvisos=0; CronometroFila=$null
     }
-    if ($global:ScriptConfig -and $global:ScriptConfig.LogFilePath) { $st.LogPath = $global:ScriptConfig.LogFilePath }
+    # Cartões de status: calculados uma vez por janela a partir do catálogo carregado acima.
+    $st.Rotinas = Get-GuiRotinas -Catalogo $catalogo
 
     # Filtro do log: 'todos' ou um nível
     $filtrosLog = @(
@@ -1474,7 +1479,7 @@ function Invoke-MaintenanceGuiWindow {
     $renderCards = {
         $pnlCards.Children.Clear()
         $statusAtual = Get-GuiStatus
-        $rotinas = Get-GuiRotinas
+        $rotinas = $st.Rotinas
         foreach ($rot in $rotinas.Keys) {
             $reg = $statusAtual[$rot]
             [void]$pnlCards.Children.Add((New-GuiCard -Rotina $rot -Func $rotinas[$rot] -Registro $reg -Tema $st.TemaAtual -Janela $window -SelecionarAcao $selecionarAcao))
@@ -1524,7 +1529,7 @@ function Invoke-MaintenanceGuiWindow {
         param($a)
         $pnlParams.Children.Clear()
         $st.ParamControls = @{}
-        $temParams = ($a.PSObject.Properties.Name -contains 'Params') -and $a.Params
+        $temParams = @($a.Params).Count -gt 0
         $paramsTit.Visibility = if ($temParams) { 'Visible' } else { 'Collapsed' }
         if (-not $temParams) { return }
         foreach ($p in $a.Params) {
@@ -1702,7 +1707,7 @@ function Invoke-MaintenanceGuiWindow {
         $txtExtra.Text = ''
         & $renderParams $a
         & $AtualizarPresetsCombo $a
-        $temParams = ($a.PSObject.Properties.Name -contains 'Params') -and $a.Params
+        $temParams = @($a.Params).Count -gt 0
         $txtArgDica.Text = if ($temParams) {
             'Use os campos acima (mais simples) ou digite parâmetros extras, se souber a sintaxe.'
         } else {
@@ -1724,7 +1729,7 @@ function Invoke-MaintenanceGuiWindow {
             if (-not $origem) { return }
             $sel = $lstAcoes.SelectedItem
             if (-not $sel) { return }
-            $temParams = ($sel.Acao.PSObject.Properties.Name -contains 'Params') -and $sel.Acao.Params
+            $temParams = @($sel.Acao.Params).Count -gt 0
             if (-not $temParams -and $btnExec.IsEnabled) {
                 $btnExec.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Button]::ClickEvent)))
             }
@@ -1736,7 +1741,7 @@ function Invoke-MaintenanceGuiWindow {
     $ParamsPadrao = {
         param($a)
         $splat = @{}
-        $temParams = ($a.PSObject.Properties.Name -contains 'Params') -and $a.Params
+        $temParams = @($a.Params).Count -gt 0
         $apps = @()
         if ($temParams) {
             foreach ($p in $a.Params) {
@@ -2084,12 +2089,12 @@ function Invoke-MaintenanceGuiWindow {
             $prgExec.Visibility = 'Collapsed'
             $tempoTxt = if ($st.Cronometro) { ' (' + $st.Cronometro.Elapsed.ToString('mm\:ss') + ')' } else { '' }
 
-            # Resultado real: exceção, erro do PowerShell ou linha [Error]/[Critical] no log desta ação.
-            # Aviso ([Warning]) não conta como falha.
+            # Resultado real: exceção, erro do PowerShell ou linha de nível erro no log desta ação
+            # (ConvertTo-GuiNivelLog); aviso não conta como falha.
             $seg = $st.Linhas.GetRange($st.RunInicio, $st.Linhas.Count - $st.RunInicio)
             $niveis = @($seg | ForEach-Object { $_.Nivel })
             $resultado = Get-GuiResultadoExec -Niveis $niveis -FalhaTecnica $falha -CodigoSaida $codigoSaida
-            $rotina = Get-GuiRotinaPorFunc -Func $st.Acao.Func
+            $rotina = Get-GuiRotinaPorFunc -Func $st.Acao.Func -Rotinas $st.Rotinas
             if (-not $st.FilaSimular -and $rotina) {
                 Set-GuiRotinaStatus -Rotina $rotina -Resultado $resultado -Acao $st.Acao.Titulo
                 & $renderCards
@@ -2174,6 +2179,6 @@ function Show-MaintenanceGui {
     $ps = [powershell]::Create()
     $ps.Runspace = $rs
     [void]$ps.AddScript('param($p) . $p; Invoke-MaintenanceGuiWindow').AddArgument($GuiPath)
-    $ps.Invoke()
-    $ps.Dispose(); $rs.Close(); $rs.Dispose()
+    try { $ps.Invoke() }
+    finally { $ps.Dispose(); $rs.Close(); $rs.Dispose() }
 }
