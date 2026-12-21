@@ -192,6 +192,8 @@ function Get-GuiRotinaPorFunc {
 
 # Níveis: 'erro', 'aviso', 'sucesso' ou 'info'. Lê a tag que o Write-Log grava (em português:
 # [ERRO], [CRÍTICO], [AVISO], [SUCESSO]) e também as tags em inglês usadas pela própria GUI.
+# Recarregar a GUI (irm | iex na mesma janela) descarta as regex em cache da versão anterior.
+$script:GuiRegexNivel = $null
 function ConvertTo-GuiNivelLog {
     param([string]$Linha)
     # Regras montadas uma única vez (por runspace) a partir da coluna Gui da tabela do principal:

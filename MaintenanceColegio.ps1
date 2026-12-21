@@ -100,6 +100,8 @@ function Get-SupremoLogAtual {
     return Get-SupremoLogPath
 }
 
+# Recarregar o script (irm | iex na mesma janela) descarta a tabela em cache da versão anterior.
+$script:SupremoNiveisCache = $null
 function Get-SupremoNiveisLog {
     # Tabela única dos níveis de log (guardada em cache por runspace):
     #   Type = valor de -Type; Tag = texto no log em português; Cor = cor do console;
@@ -162,7 +164,7 @@ Set-Content -Path $ScriptConfig.LogFilePath -Value "" -Encoding UTF8 -ErrorActio
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 # Cores por nível de log. Nada neste script lê este global (o Write-Log usa a cor de Get-SupremoNiveisLog);
-# fica por compatibilidade com um Gui.ps1 antigo, que o copia para o runspace.
+# fica porque o Gui.ps1 ainda o lista entre as globais copiadas para os runspaces.
 $global:defaultColors = @{}
 foreach ($nivel in Get-SupremoNiveisLog) { $global:defaultColors[$nivel.Type] = $nivel.Cor }
 Remove-Variable nivel
@@ -2553,7 +2555,7 @@ function Remove-SystemBloatware {
     Write-Log "Iniciando processo de remoção de bloatware do sistema unificado..." -Type Info
     $activity = "Remoção de Bloatware do Sistema"
     $overallStep = 1
-    $totalOverallSteps = 5 # Seções (6): Processos, OneDrive, AppX, Específicos/Recall, Tarefas e Pins; o total de 5 só dimensiona o percentual da barra
+    $totalOverallSteps = 5 # Seções (6): Processos, OneDrive, AppX, Específicos/Recall, Tarefas e Pins; ATENÇÃO: a seção 6 (pins) chama o progresso com 6/5 = 120%, que o Write-Progress recusa; defeito conhecido, pendente de decisão
 
 
     # Devolve $true se o NOME do pacote está protegido pela whitelist (comparação por nome, com curinga).
