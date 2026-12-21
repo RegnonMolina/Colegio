@@ -8622,6 +8622,203 @@ function Show-CleanupReport {
     }
 }
 
+# ----------------------------------------------------------------------------
+# Catálogo de ações (fonte de verdade, compartilhada com a GUI). Todas as Funcoes existem neste arquivo.
+# Destr = $true marca ações destrutivas. Params (opcional) = parâmetros da ação.
+#   Param: @{ Nome; Rotulo; Tipo='text'|'paths'|'files'|'switch'|'choice'|'password'; Default; Opcoes; Exemplo; Pasta=$true; Arquivo=$true }
+# Cartao (opcional) = rótulo do cartão de status da GUI que aponta para a ação; a ordem dos cartões é a alfabética do rótulo.
+# -SemApps pula a leitura da lista de apps (Params de Install-Applications ficam vazios).
+# ----------------------------------------------------------------------------
+function Get-SupremoAcoes {
+    param([switch]$SemApps)
+    # Um checkbox por app para "Instalar aplicativos" (mesma fonte de Install-Applications:
+    # Get-ScriptSupremoAppsList). Os marcados viram um único -Apps na montagem do splat.
+    $paramsInstalarApps = @()
+    if (-not $SemApps) {
+        try {
+            foreach ($appDisp in (Get-ScriptSupremoAppsList)) {
+                # Checkbox começa vazio: só instala o que o usuário marcar (Install-Applications sem -Apps instalaria TUDO).
+                $paramsInstalarApps += @{ Nome = "App_$($appDisp.Id)"; Rotulo = "$($appDisp.Name)  ($($appDisp.Id))"; Tipo = 'switch'; Default = $false; AppObj = $appDisp }
+            }
+        } catch { $paramsInstalarApps = @() }
+    }
+
+    $acoes = @(
+        # --- Limpeza ---
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Agendar CHKDSK no reinício';          Func='New-ChkDsk';                  Desc='Executa "chkdsk C: /f /r /x". Como o disco do sistema está em uso, o Windows agenda a verificação para a próxima reinicialização e repara erros e setores defeituosos.'; Destr=$false }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Varredura de limpeza (escolher o que remover)'; Func='Invoke-CleanupReview'; Desc='Lista as pastas de cache e temporários (TEMP do usuário, Windows\Temp, Prefetch, cache do Windows Update e relatórios de erro) com o tamanho de cada uma. Marque o que deseja limpar e confirme: só as pastas marcadas são esvaziadas. Nada é removido antes da confirmação.'; Destr=$true }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Limpar arquivos e pastas vazias';     Func='Clear-EmptyFilesAndFolders';  Desc='Remove arquivos de 0 byte e pastas vazias (protege .gitkeep e desktop.ini). Suporta simulação.'; Destr=$true; Params=@(
+                                            @{ Nome='Path';             Rotulo='Pastas-raiz (vazio = %TEMP% padrão)'; Tipo='paths';  Default=''; Exemplo='Ex.: D:\Outra Pasta;E:\Downloads (separe várias pastas por ;)'; Pasta=$true }
+                                            @{ Nome='IncludeEmptyFiles'; Rotulo='Também remover arquivos de 0 byte';    Tipo='switch'; Default=$true }
+                                          ) }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Limpar arquivos temporários';         Func='Clear-TemporaryFiles';        Desc='Apaga tudo dentro de %TEMP% (pasta temporária do usuário) e C:\Windows\Temp.'; Destr=$true }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Limpar cache do Windows Update';      Func='Clear-WUCache';               Desc='Para o serviço Windows Update (wuauserv), apaga os arquivos baixados em C:\Windows\SoftwareDistribution\Download e reinicia o serviço. Resolve atualizações travadas ou corrompidas.'; Destr=$true }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Limpar Prefetch';                     Func='Clear-Prefetch';              Desc='Apaga os arquivos em C:\Windows\Prefetch (cache de programas usados com frequência; o Windows recria aos poucos).'; Destr=$true }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Limpar WinSxS (componentes)';         Func='Clear-WinSxS';                Desc='Executa "DISM /Online /Cleanup-Image /StartComponentCleanup /ResetBase". Reduz a pasta WinSxS de forma permanente. Atenção: com /ResetBase, as atualizações já instaladas deixam de poder ser desinstaladas.'; Destr=$true }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Limpeza profunda do sistema';         Func='Clear-DeepSystemCleanup';     Desc='Remove logs antigos do CBS e do DISM e os arquivos de despejo de memória (minidumps e Memory.dmp) em C:\Windows.'; Destr=$true }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Otimizar volumes (desfrag/ReTrim)';   Func='Optimize-Volumes';            Desc='Em cada volume fixo: se for NTFS, roda desfragmentação; se não for NTFS/FAT32/exFAT (normalmente SSD), roda ReTrim. FAT32 e exFAT são pulados. A escolha é pelo sistema de arquivos, não detecta HDD ou SSD de fato.'; Destr=$false }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Remover arquivos duplicados';         Func='Remove-DuplicateFiles';       Desc='Procura duplicatas com conteúdo idêntico (hash SHA256) em Downloads, Documentos, Área de Trabalho, Imagens, Vídeos e Música (com subpastas). Mantém 1 cópia por grupo. Por padrão MOVE as demais para revisão em C:\ScriptsLogs\Duplicatas_<data>, com backup automático. Marque "Deletar" para apagar de verdade.'; Destr=$true; Params=@(
+                                            @{ Nome='Path';    Rotulo='Pastas-raiz (vazio = Downloads, Documentos, Área de Trabalho, Imagens, Vídeos e Música)'; Tipo='paths'; Default=''; Exemplo='Ex.: D:\Fotos;E:\Backup (separe várias pastas por ;)'; Pasta=$true }
+                                            @{ Nome='Manter';  Rotulo='Qual cópia manter em cada grupo'; Tipo='choice'; Default='MaisAntigo'; Opcoes=@('Maior','MaisAntigo','MaisNovo') }
+                                            @{ Nome='TiposArquivo'; Rotulo='Filtrar por extensão (vazio = todos)'; Tipo='paths'; Default=''; Exemplo='Ex.: *.jpg;*.pdf (separe por ;)' }
+                                            @{ Nome='IncluirComuns'; Rotulo='Filtrar só tipos comuns (fotos, vídeos, documentos e zip)'; Tipo='switch'; Default=$false }
+                                            @{ Nome='TamanhoMinimoKB'; Rotulo='Ignorar arquivos menores que (KB)'; Tipo='text'; Default='1' }
+                                            @{ Nome='Deletar'; Rotulo='Deletar de verdade (em vez de só mover para revisão)'; Tipo='switch'; Default=$false }
+                                            @{ Nome='SemBackup'; Rotulo='Desativar o backup automático antes de mover ou deletar'; Tipo='switch'; Default=$false }
+                                          ) }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Remover pasta Windows.old';          Func='Remove-WindowsOld';           Desc='Se existir C:\Windows.old (backup da instalação anterior, criado em atualizações de versão), apaga a pasta inteira. Libera vários GB.'; Destr=$true }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Rotina completa de limpeza';         Func='Invoke-Cleanup';              Desc='Roda em sequência: limpeza profunda, Prefetch, spooler de impressão, temporários, arquivos e pastas vazias, cache do Windows Update, WinSxS, limpeza de rede (ARP, DNS, temp, spooler, WU, WinSxS, limpeza profunda, Windows.old, CHKDSK, otimização de volumes), remove Windows.old, faz backup do registro, desativa SMBv1 e roda DISM e SFC.'; Cartao='Limpeza'; Destr=$true }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Verificação DISM';                    Func='Invoke-DISM-Scan';            Desc='DISM /RestoreHealth: repara a imagem de componentes do Windows.'; Destr=$false }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Verificação SFC';                    Func='Invoke-SFC-Scan';             Desc='sfc /scannow: verifica e repara arquivos de sistema.'; Destr=$false }
+
+        # --- Privacidade ---
+        [pscustomobject]@{ Cat='Privacidade'; Titulo='Desativar Cortana e pesquisa online'; Func='Disable-Cortana-AndSearch'; Desc='Pelo registro: desativa a Cortana (AllowCortana=0) e a busca na nuvem e no Bing (AllowCloudSearch=0), além de ajustes de telemetria e relatório de erros.'; Destr=$false }
+        [pscustomobject]@{ Cat='Privacidade'; Titulo='Desativar serviços desnecessários'; Func='Disable-UnnecessaryServices'; Desc='Desativa DiagTrack e dmwappushservice (telemetria), WMPNetworkSvc, serviços do Xbox, MapsBroker, Fax, RemoteRegistry, RetailDemo e WerSvc (relatório de erros), entre outros de baixo uso. Não mexe em biometria (WbioSrvc), compartilhamento de internet (SharedAccess), localização (lfsvc), TrkWks nem PrintNotify.'; Destr=$true }
+        [pscustomobject]@{ Cat='Privacidade'; Titulo='Desativar Windows Recall';        Func='Disable-WindowsRecall';       Desc='Ajustes de registro que desativam o Windows Recall (gravação de tela do Windows 11 24H2 ou superior), se o recurso estiver presente.'; Destr=$false }
+        [pscustomobject]@{ Cat='Privacidade'; Titulo='Endurecimento de privacidade';    Func='Enable-PrivacyHardening';     Desc='Equivale a Privacidade consolidada (Set-PrivacyBaseline): telemetria, ID de publicidade e coleta de entrada, junto com os demais ajustes. Mantida por compatibilidade.'; Destr=$false }
+        [pscustomobject]@{ Cat='Privacidade'; Titulo='Forçar remoção do OneDrive';      Func='Remove-OneDrive-AndRestoreFolders'; Desc='Desinstala o OneDrive e restaura Documentos, Imagens, Área de Trabalho e outras pastas para as pastas locais, fora da sincronização.'; Destr=$true }
+        [pscustomobject]@{ Cat='Privacidade'; Titulo='Prevenção de bloatware e privacidade'; Func='Grant-PrivacyAndBloatwarePrevention'; Desc='Equivale a Privacidade consolidada (Set-PrivacyBaseline); os itens opcionais continuam seguindo $ScriptConfig.PrivacyTweaks (ex.: Wi-Fi Sense). Mantida por compatibilidade.'; Destr=$false }
+        [pscustomobject]@{ Cat='Privacidade'; Titulo='Privacidade consolidada';       Func='Set-PrivacyBaseline';         Desc='Linha de base única de privacidade (une as três funções antigas): telemetria, diagnóstico e feedback, publicidade e sugestões, localização, Cortana e Bing, apps em segundo plano, câmera e microfone, Wi-Fi Sense, SMBv1, prevenção de bloatware, OneDrive e Game Bar. Mantém UAC, SmartScreen, Defender e Windows Update. Chaves do usuário valem só para a conta atual.'; Destr=$false }
+        [pscustomobject]@{ Cat='Privacidade'; Titulo='Reforço de segurança (Defender)';  Func='Enable-WindowsHardening';     Desc='Aplica configurações de segurança do Microsoft Defender (ASR, bloqueio na nuvem, PUA e outras).'; Destr=$false }
+        [pscustomobject]@{ Cat='Bloatware'; Titulo='Varredura de bloatware (escolher o que remover)'; Func='Invoke-BloatwareReview';     Desc='Lista os apps Appx e os programas instalados (sem componentes do Windows) numa janela com checkbox. Os que costumam ser bloatware de fábrica já vêm marcados. Remove só o que você marcar e salva o relatório em C:\ScriptsLogs.'; Cartao='Bloatware'; Destr=$true }
+        [pscustomobject]@{ Cat='Bloatware'; Titulo='Remover bloatware (padrão)';     Func='Remove-SystemBloatware';      Desc='Remove apps pré-instalados que não são do colégio (Bing, News, Weather, Xbox, Solitaire etc.), respeitando a lista de exceções: winget, Terminal, Store, Calculadora, Fotos, Defender e codecs ficam. O Edge não é removido. Pastas do OneDrive só com -ConfirmarOneDrive.'; Destr=$true }
+        [pscustomobject]@{ Cat='Bloatware'; Titulo='Rotina completa de bloatware';    Func='Invoke-Bloatware';            Desc='Roda em sequência: prevenção de bloatware e privacidade, remover bloatware (padrão, sem remover o Edge), desativar serviços desnecessários, desativar Recall, forçar remoção do OneDrive e remover pasta Windows.old.'; Destr=$true }
+        [pscustomobject]@{ Cat='Desinstalações'; Titulo='Varredura de desinstalações (escolher o que remover)'; Func='Invoke-UninstallReview'; Desc='Lê tudo o que há na máquina: apps da Store, programas que vêm com o notebook (Lenovo, McAfee, Dropbox etc.), programas instalados e programas do usuário atual. Mostra tudo com os checkboxes vazios. Marque o que deseja e confirme: a remoção é silenciosa e só atinge os itens marcados. Componentes do Windows, runtimes, drivers e atualizações não aparecem. O relatório fica em C:\ScriptsLogs.'; Destr=$true }
+        [pscustomobject]@{ Cat='Scripts externos'; Titulo='Atualizar o Script Supremo pela URL'; Func='Update-ScriptFromCloud'; Desc='Baixa a versão mais recente do Script Supremo do GitHub (https) e executa em seguida.'; Destr=$true }
+        [pscustomobject]@{ Cat='Scripts externos'; Titulo='Chris Titus Toolbox'; Func='Invoke-ChrisTitusToolbox'; Desc='Baixa e executa o toolbox de terceiros christitus.com/win como administrador. Roda código remoto: use com cuidado.'; Destr=$true }
+        [pscustomobject]@{ Cat='Scripts externos'; Titulo='Ativador get.activated.win'; Func='Invoke-WindowsActivator'; Desc='Baixa e executa o script de terceiros get.activated.win como administrador. Roda código remoto: use com cuidado.'; Destr=$true }
+        [pscustomobject]@{ Cat='Privacidade'; Titulo='Segurança de macros do Office';   Func='Grant-HardenOfficeMacros';     Desc='Desabilita macros perigosos do Office (Word, Excel e PowerPoint).'; Destr=$false }
+
+        # --- Rede ---
+        [pscustomobject]@{ Cat='Rede'; Titulo='Adicionar rede Wi-Fi';                  Func='Add-WiFiNetwork';             Desc='Adiciona o perfil de rede Wi-Fi "VemProMundo - Adm". A senha vem de CMS_WIFI_KEY ou de WiFi.local.json. Use o campo abaixo só para informar outra senha. O campo é mascarado e a senha não é gravada.'; Destr=$false; Params=@(
+                                            @{ Nome='WifiKey'; Rotulo='Senha do Wi-Fi (opcional: deixe em branco para usar a configurada)'; Tipo='password'; Default=''; Exemplo='Só preencha para substituir a senha já configurada.' }
+                                          ) }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Configurar DNS Google e Cloudflare';    Func='Set-DnsGoogleCloudflare';     Desc='Define DNS Google e Cloudflare só no adaptador ativo, com gateway, físico e fora de domínio. Guarda o DNS anterior em C:\ScriptsLogs\dns_backup.json. Não altera adaptadores virtuais (Hyper-V, VPN, Bluetooth).'; Destr=$false }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Desativar IPv6';                        Func='Disable-IPv6';                Desc='Desativa o IPv6 pelo registro (DisabledComponents = 0xFF em Tcpip6\Parameters) em todos os adaptadores. Precisa reiniciar o computador para valer.'; Destr=$false }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Instalar impressoras de rede';          Func='Install-NetworkPrinters';     Desc='Instala os drivers (Epson WF-C5810, Epson L3250 e Samsung M337x/387x/407x) da pasta de drivers compartilhada e cadastra as impressoras da unidade 2 por IP, porta 9100.'; Cartao='Impressoras'; Destr=$false }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Limpar cache ARP';                      Func='Clear-ARP';                   Desc='Executa "netsh interface ip delete arpcache". Limpa a tabela ARP (mapeamento IP e MAC) da rede local.'; Destr=$false }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Limpar cache DNS';                      Func='Clear-DNS';                   Desc='Executa "ipconfig /flushdns". Limpa o cache local de resolução de nomes.'; Destr=$false }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Limpar spooler de impressão';           Func='Clear-PrintSpooler';          Desc='Para o serviço Spooler, apaga os arquivos presos em C:\Windows\System32\spool\PRINTERS e reinicia o serviço. Resolve impressões presas na fila.'; Destr=$false }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Mostrar informações de rede';           Func='Show-NetworkInfo';            Desc='Mostra "ipconfig /all" e um resumo de cada adaptador (interface, IPv4, gateway e servidor DNS) via Get-NetIPConfiguration.'; Destr=$false }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Otimizar desempenho de rede';          Func='Optimize-NetworkPerformance'; Desc='Ajustes seguros por registro e netsh: RSS (multi-core), descoberta de MTU, TTL e sem limitação de banda. Não desativa mais o auto-ajuste nem o provedor de congestionamento.'; Destr=$false }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Preparar acesso remoto e TrustedHosts'; Func='Initialize-AcessoRemoto'; Desc='Equivale ao PWS.cmd: define a política de execução do usuário como RemoteSigned, coloca as redes como Privadas, liga o WinRM e libera o firewall, instala/atualiza o PowerShell 7 e, se você informar, inclui hosts ou faixas no TrustedHosts (preserva o que já estava). Não cria conta nem senha de administrador. Exige Administrador.'; Destr=$false; Params=@(
+                                            @{ Nome='TrustedHosts'; Rotulo='Hosts ou faixas para o TrustedHosts (opcional)'; Tipo='text'; Default=''; Exemplo='Separe por vírgula. Ex.: NOTE-01,192.168.1.* (vazio = não altera; * sozinho é recusado)' }
+                                            @{ Nome='FaixaLocal'; Rotulo='Incluir também a faixa /24 da rede atual deste notebook (ex.: 192.168.1.*)'; Tipo='switch'; Default=$false }
+                                            @{ Nome='SemPowerShell7'; Rotulo='Pular a instalação/atualização do PowerShell 7'; Tipo='switch'; Default=$false }
+                                          ) }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Resetar Google Drive Desktop';          Func='Reset-GoogleDriveDesktop';    Desc='Encerra o Google Drive para computador, apaga cache, configurações e contas conectadas localmente (AppData e a chave HKCU\Software\Google\DriveFS) e reabre o app para novo login. NÃO apaga nada da nuvem, mas alterações locais ainda não sincronizadas podem ser perdidas.'; Destr=$true }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Rotina completa de rede';               Func='Invoke-NetworkUtilities';     Desc='Roda em sequência: adiciona o Wi-Fi "VemProMundo - Adm", limpa ARP e DNS, limpa o spooler, desativa IPv6, instala as impressoras de rede, aplica as otimizações de rede, configura DNS Google e Cloudflare, mostra as informações de rede e testa a velocidade da internet.'; Cartao='Rede'; Destr=$false }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Testar velocidade da internet';         Func='Test-InternetSpeed';          Desc='Instala o Speedtest CLI da Ookla (Ookla.Speedtest.CLI) pelo winget, se ainda não estiver instalado, e roda o teste de download, upload e ping, com tempo limite de 3 minutos e log.'; Destr=$false }
+
+        # --- Sistema ---
+        [pscustomobject]@{ Cat='Sistema'; Titulo='Criar contas Suporte e Colégio';    Func='Invoke-ContasEscola';         Desc='Cria a conta Suporte (administradora, para manutenção) e a conta Colégio (padrão, para uso diário), se ainda não existirem. As senhas são digitadas em janelas mascaradas e nunca são gravadas. A conta Colégio só sai dos administradores com a sessão Suporte ativa.'; Cartao='Contas'; Destr=$true; Params=@(
+                                            @{ Nome='SenhaSuporte'; Rotulo='Senha da conta Suporte (campo mascarado, nunca gravada)'; Tipo='password'; Default=''; Exemplo='Em branco: a conta Suporte não é criada.' }
+                                            @{ Nome='SenhaColegio'; Rotulo='Senha da conta Colégio (campo mascarado, nunca gravada)'; Tipo='password'; Default=''; Exemplo='Em branco: a conta Colégio não é criada.' }
+                                          ) }
+        [pscustomobject]@{ Cat='Sistema'; Titulo='Criar ponto de restauração';        Func='New-SystemRestorePoint';      Desc='Habilita a Proteção do Sistema e cria um ponto de restauração.'; Destr=$false }
+        [pscustomobject]@{ Cat='Sistema'; Titulo='Efeitos visuais para desempenho';   Func='Set-VisualPerformance';       Desc='Pelo registro: VisualFXSetting=2 ("Ajustar para obter um melhor desempenho") e ajusta o UserPreferencesMask. Desliga animações, sombras e transparências. Pode ser preciso reiniciar o Explorer.'; Destr=$false }
+        [pscustomobject]@{ Cat='Sistema'; Titulo='Otimizações gerais do sistema';     Func='Grant-SystemOptimizations';   Desc='Ativa a otimização de inicialização (BootOptimizeFunction) e outros ajustes gerais de registro.'; Destr=$false }
+        [pscustomobject]@{ Cat='Sistema'; Titulo='Otimizar desempenho do Explorer';   Func='Optimize-ExplorerPerformance'; Desc='Pelo registro: desativa animações de seleção e sombra dos ícones e da barra de tarefas, e desliga os painéis de detalhes e visualização do Explorer.'; Destr=$false }
+        [pscustomobject]@{ Cat='Sistema'; Titulo='Plano de energia otimizado';        Func='Set-OptimizedPowerPlan';      Desc='Ativa o plano de energia "Alto desempenho" (powercfg). Se o plano estiver oculto no sistema, cria uma cópia a partir do GUID embutido (powercfg /duplicatescheme) e ativa. Mantém a inicialização rápida LIGADA. Não altera tempos de tela.'; Destr=$false }
+        [pscustomobject]@{ Cat='Sistema'; Titulo='Renomear notebook';                 Func='Rename-Notebook';             Desc='Renomeia o computador. Requer reinício para aplicar.'; Destr=$false; Params=@(
+                                            @{ Nome='NovoNome'; Rotulo='Novo nome do notebook'; Tipo='text'; Default=''; Exemplo='Ex.: CMS-NOTE-14 (sem espaços nem acentos, máximo de ~15 caracteres)' }
+                                          ) }
+
+        # --- Personalização ---
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Ajustes de UI (widgets e barra)'; Func='Grant-UITweaks';          Desc='Aplica os ajustes de UI configurados em $ScriptConfig.UITweaks (ex.: ocultar o botão de Widgets no Windows 11). Só faz algo para as opções ativadas na configuração do script.'; Destr=$false }
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Ativar tema escuro';          Func='Enable-DarkTheme';            Desc='Registro: AppsUseLightTheme=0 e SystemUsesLightTheme=0 (HKCU\...\Themes\Personalize). Ativa o modo escuro nos apps e no shell do Windows.'; Destr=$false }
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Finalizar tarefa na barra';   Func='Enable-TaskbarEndTask';       Desc='Registro: TaskbarEndTask=1. Adiciona "Finalizar tarefa" no menu do botão direito da barra de tarefas. Só funciona no Windows 11 build 23430 ou superior (a função verifica e avisa).'; Destr=$false }
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Habilitar sudo';              Func='Enable-Sudo';                 Desc='Registro: EnableSudo=1. Ativa o "sudo" nativo do Windows 11 24H2 ou superior. Precisa fechar e abrir o terminal para valer.'; Destr=$false }
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Histórico da área de transferência'; Func='Enable-ClipboardHistory'; Desc='Registro: EnableClipboardHistory=1. Ativa o histórico da área de transferência (Win+V).'; Destr=$false }
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Menu de contexto clássico';   Func='Enable-ClassicContextMenu';   Desc='Restaura o menu de contexto clássico, com todas as opções de uma vez, no lugar do menu reduzido do Windows 11.'; Destr=$false }
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Restaurar apps após reinício'; Func='Enable-RestartAppsAfterReboot'; Desc='Registro: RestartApps=1 (HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon). Reabre os programas que estavam abertos antes do reinício.'; Destr=$false }
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Segundos no relógio';         Func='Enable-TaskbarSeconds';       Desc='Registro: ShowSecondsInSystemClock=1. Mostra os segundos no relógio da barra de tarefas.'; Destr=$false }
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Atualizações de outros produtos Microsoft'; Func='Enable-OtherMicrosoftUpdates'; Desc='Registro: EnableFeaturedSoftware=1. Faz o Windows Update atualizar também outros produtos Microsoft instalados.'; Destr=$false }
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Windows Update antecipado';   Func='Enable-WindowsUpdateFast';    Desc='Registro: IsContinuousInnovationOptedIn=1. Recebe atualizações assim que disponíveis, antes do lançamento padrão.'; Destr=$false }
+
+        # --- Diagnósticos ---
+        [pscustomobject]@{ Cat='Diagnósticos'; Titulo='Diagnósticos avançados';        Func='Invoke-All-DiagnosticsAdvanced'; Desc='Roda em sequência: informações do sistema, uso de disco, informações de rede, SFC, DISM, saúde dos discos (SMART) e agenda o teste de memória do Windows.'; Destr=$false }
+        [pscustomobject]@{ Cat='Diagnósticos'; Titulo='Informações do sistema';        Func='Show-SystemInfo';             Desc='Executa "systeminfo" e mostra no log: versão do Windows, memória, hotfixes e outros dados.'; Destr=$false }
+        [pscustomobject]@{ Cat='Diagnósticos'; Titulo='Testar memória';                Func='Test-Memory';                 Desc='Abre a Ferramenta de Diagnóstico de Memória do Windows (mdsched.exe). É preciso escolher reiniciar o computador para o teste rodar.'; Destr=$false }
+        [pscustomobject]@{ Cat='Diagnósticos'; Titulo='Uso de disco';                  Func='Show-DiskUsage';              Desc='Mostra uma tabela com letra, rótulo, tamanho total e espaço livre (em GB) de cada volume.'; Destr=$false }
+
+        # --- Restauração ---
+        [pscustomobject]@{ Cat='Restauração'; Titulo='Backup do registro';             Func='Backup-Registry';             Desc='Exporta HKLM\SOFTWARE, HKLM\SYSTEM e HKCU para 3 arquivos .reg em uma pasta nova em Documentos (reg_backup_<data_hora>).'; Destr=$false }
+        [pscustomobject]@{ Cat='Restauração'; Titulo='Desfazer reforço de privacidade'; Func='Undo-PrivacyHardening';     Desc='Desfaz os ajustes aplicados por "Endurecimento de privacidade" (Enable-PrivacyHardening).'; Destr=$false }
+        [pscustomobject]@{ Cat='Restauração'; Titulo='Desfazer tudo (rotina)';         Func='Invoke-Undo';                 Desc='Roda em sequência: reativa as notificações da Central de Ações, restaura os tweaks do Painel de Controle, restaura IPv6 e UAC padrão, restaura macros do Office, reinstala o OneDrive, restaura o registro (backup mais recente) e restaura os efeitos visuais padrão.'; Destr=$true }
+        [pscustomobject]@{ Cat='Restauração'; Titulo='Reinstalar OneDrive';            Func='Restore-OneDrive';            Desc='Executa C:\Windows\SysWOW64\OneDriveSetup.exe (instalador do próprio Windows). Se o arquivo não existir, avisa o erro e não faz nada.'; Destr=$false }
+        [pscustomobject]@{ Cat='Restauração'; Titulo='Restaurar registro';             Func='Restore-Registry';            Desc='Restaura o registro (HKLM\SOFTWARE, HKLM\SYSTEM e HKCU) a partir de uma pasta de backup gerada por "Backup do registro".'; Destr=$true; Params=@(
+                                            @{ Nome='BkpPath'; Rotulo='Pasta do backup do registro'; Tipo='text'; Default=''; Exemplo='Ex.: C:\Users\SeuUsuario\Documents\reg_backup_20260814_140000'; Pasta=$true }
+                                          ) }
+        [pscustomobject]@{ Cat='Restauração'; Titulo='Restaurar todos os padrões';     Func='Restore-SystemDefaults';      Desc='Grava de volta os valores padrão de fábrica do Windows no registro (Explorer, efeitos visuais, privacidade e outros). Desfaz de uma vez os tweaks de Painel de Controle, Privacidade, Extras e o endurecimento de privacidade.'; Destr=$true }
+
+        # --- Instalação ---
+        [pscustomobject]@{ Cat='Instalação'; Titulo='Atualizar PowerShell';           Func='Update-PowerShell';           Desc='Instala ou atualiza o PowerShell (aka.ms/install-powershell).'; Destr=$false }
+        [pscustomobject]@{ Cat='Instalação'; Titulo='Atualizações do Windows (escolher o modo)'; Func='Grant-WindowsUpdates'; Desc='Usa o módulo PSWindowsUpdate. Listar só mostra o que está pendente. Críticas instala só as de segurança e as críticas. Todas instala tudo. O computador só reinicia sozinho se a opção de reinício automático for marcada.'; Destr=$true; Params=@(
+                                            @{ Nome='Modo'; Rotulo='Modo de atualização'; Tipo='choice'; Default='Listar'; Opcoes=@('Criticas','Listar','Todas') }
+                                            @{ Nome='AutoReboot'; Rotulo='Reiniciar automaticamente se for preciso'; Tipo='switch'; Default=$false }
+                                          ) }
+        [pscustomobject]@{ Cat='Instalação'; Titulo='Atualizar Windows e drivers';     Func='Update-WindowsAndDrivers';    Desc='Instala o módulo PSWindowsUpdate (se faltar) e roda Get-WindowsUpdate com instalação automática, sem reiniciar sozinho. Depois roda "winget upgrade --all", que atualiza TODOS os programas instalados pelo winget, não só drivers.'; Destr=$false }
+        [pscustomobject]@{ Cat='Instalação'; Titulo='Instalar aplicativos';           Func='Install-Applications';        Desc='Escolha os aplicativos abaixo (winget; usa Apps.json se existir) e clique em Executar. Janela de checkbox com "Marcar todos" e "Desmarcar todos".'; Cartao='Apps'; Destr=$false; Params=$paramsInstalarApps }
+        [pscustomobject]@{ Cat='Instalação'; Titulo='Instalar apps portáteis';        Func='Install-PortableApps';        Desc='Copia para C:\Portateis os apps portáteis da pasta compartilhada da Tecnologia (cada pasta com um .exe) que você marcar na janela de checkbox, e cria atalho no menu Iniciar.'; Cartao='Portáteis'; Destr=$false }
+        [pscustomobject]@{ Cat='Instalação'; Titulo='Instalar Lightshot';             Func='Install-Lightshot';           Desc='Instala (ou atualiza para) a versão mais recente do Lightshot pelo winget (Skillbrains.Lightshot).'; Destr=$false }
+        [pscustomobject]@{ Cat='Instalação'; Titulo='Instalar perfil PowerShell (produtividade)'; Func='Install-PowerShellProfile'; Desc='Instala uma cópia "limpa" do perfil pessoal neste notebook: funções de log, limpeza e rede, aliases, e PSReadLine, oh-my-posh, Terminal-Icons, zoxide e PSFzf (cada um só ativa se já estiver instalado). Faz backup do perfil existente antes de sobrescrever. Precisa abrir um terminal novo depois.'; Destr=$true; Params=@(
+                                            @{ Nome='Modo'; Rotulo='Modo do perfil'; Tipo='choice'; Default='Basico'; Opcoes=@('Aprimorado','Basico'); Exemplo='Básico: funções e aliases. Aprimorado: acrescenta PSReadLine, oh-my-posh, Terminal-Icons, zoxide e PSFzf.' }
+                                            @{ Nome='SemBackup'; Rotulo='Desativar o backup automático do perfil existente antes de sobrescrever'; Tipo='switch'; Default=$false }
+                                          ) }
+        [pscustomobject]@{ Cat='Instalação'; Titulo='Reparar Ferramenta de Captura e instalar Lightshot'; Func='Invoke-ScreenshotToolFix'; Desc='Corrige a Ferramenta de Captura nativa (reativa o Print Screen, reregistra o pacote Microsoft.ScreenSketch e confirma a instalação pelo winget ou pela Microsoft Store) e em seguida instala a versão mais recente do Lightshot. Uso típico: o print nativo parou de funcionar.'; Destr=$false }
+
+        # --- Avançado ---
+        [pscustomobject]@{ Cat='Avançado'; Titulo='Configurações de GPO e registro';   Func='Grant-GPORegistrySettings';   Desc='Aplica configurações de GPO pelo registro (Edge, Chrome, busca de drivers e outras).'; Destr=$false }
+        [pscustomobject]@{ Cat='Avançado'; Titulo='Desativar UAC';                    Func='Disable-UAC';                 Desc='Desativa o Controle de Conta de Usuário (UAC).'; Destr=$false }
+        [pscustomobject]@{ Cat='Avançado'; Titulo='Tweaks de Painel de Controle';     Func='Grant-ControlPanelTweaks';    Desc='Registro: mostra extensões de arquivo e arquivos ocultos do sistema, desativa "sacudir para minimizar", itens recentes e frequentes e a animação de minimizar. Garante o acesso ao Painel de Controle, ao menu de contexto, à Área de Trabalho e ao Localizar.'; Destr=$false }
+        [pscustomobject]@{ Cat='Avançado'; Titulo='Tweaks de privacidade';            Func='Grant-PrivacyTweaks';         Desc='Equivale a Privacidade consolidada (Set-PrivacyBaseline): dezenas de chaves de registro de privacidade. Mantém o UAC ativado. Mantida por compatibilidade.'; Destr=$false }
+        [pscustomobject]@{ Cat='Avançado'; Titulo='Tweaks extras';                    Func='Grant-ExtraTweaks';           Desc='Registro: desativa telemetria do Edge e do Office, SysMain, SmartScreen, Game DVR, hibernação rápida, reinício automático após tela azul, serviços de Fax, RAS e discagem, indexação (WSearch) e Relatório de Erros. ATENÇÃO: também APAGA a chave StartupApproved\Run (reseta os itens de inicialização gerenciados).'; Destr=$false }
+
+        # --- Rotinas ---
+        [pscustomobject]@{ Cat='Rotinas'; Titulo='Manutenção completa';               Func='Show-FullMaintenance';        Desc='Roda em sequência: aplicativos padrão, impressoras de rede e otimização de rede, desativa SMBv1 e reforça macros do Office, remove bloatware, OneDrive, rotina completa de limpeza, tweaks de privacidade, painel de controle e extras, desativa Cortana e termina com SFC e DISM. Não agenda CHKDSK (exige reinício).'; Destr=$true }
+        [pscustomobject]@{ Cat='Rotinas'; Titulo='Rotina Colégio (completa)';         Func='Invoke-Colegio';              Desc='Pré-checagem (administrador, espaço, bateria, internet, reinício pendente) e depois as etapas, nesta ordem: ponto de restauração e backup do registro, atualizações críticas, remoções (OneDrive, bloatware, Recall), privacidade e segurança, ajustes de desempenho e, por último, a limpeza. Desatendida por padrão; Wi-Fi, apps e personalização são opcionais. Termina com a tabela de resultado por etapa e o caminho do log. Nunca reinicia sozinha. Fora da rotina: DNS Google/Cloudflare, tweaks extras e macros do Office.'; Cartao='Completa'; Destr=$true; Params=@(
+                                            @{ Nome='Wifi'; Rotulo='Cadastrar o Wi-Fi VemProMundo - Adm (abre janela de senha)'; Tipo='switch'; Default=$false }
+                                            @{ Nome='Apps'; Rotulo='Instalar aplicativos no fim (abre o seletor de apps)'; Tipo='switch'; Default=$false }
+                                            @{ Nome='Personalizacao'; Rotulo='Incluir personalização (menu clássico, tema escuro, sudo, relógio com segundos)'; Tipo='switch'; Default=$false }
+                                            @{ Nome='IgnorarPreChecagem'; Rotulo='Ignorar a pré-checagem (não recomendado)'; Tipo='switch'; Default=$false }
+                                          ) }
+        [pscustomobject]@{ Cat='Rotinas'; Titulo='Rotina Colégio: ver as etapas';     Func='Show-ColegioEtapas';          Desc='Mostra, sem executar nada, as etapas que a Rotina Colégio rodaria, na ordem. É a mesma lista que a rotina usa.'; Destr=$false; Params=@(
+                                            @{ Nome='Wifi'; Rotulo='Incluir o Wi-Fi'; Tipo='switch'; Default=$false }
+                                            @{ Nome='Apps'; Rotulo='Incluir a instalação de aplicativos'; Tipo='switch'; Default=$false }
+                                            @{ Nome='Personalizacao'; Rotulo='Incluir personalização'; Tipo='switch'; Default=$false }
+                                          ) }
+
+        # --- Ferramentas ---
+        [pscustomobject]@{ Cat='Ferramentas'; Titulo='Converter vídeos iVMS-4200 (HEVC para MP4)'; Func='Convert-IvmsCctvVideos'; Desc='Converte vídeos exportados do iVMS-4200 (H.265, com proporção errada) para MP4 compatível, via ffmpeg: remuxa o vídeo sem recodificar, corrige a proporção, recodifica o áudio para AAC e ativa o faststart. Salva com o mesmo nome do arquivo de origem e não sobrescreve por padrão. Requer ffmpeg no PATH.'; Destr=$false; Params=@(
+                                            @{ Nome='SourceFiles'; Rotulo='Vídeo(s) de origem (.mp4 do iVMS-4200)'; Tipo='files'; Default=''; Exemplo='Clique no botão para escolher um ou mais arquivos (pode clicar de novo para somar).'; Arquivo=$true }
+                                            @{ Nome='DestFolder'; Rotulo='Pasta de destino'; Tipo='text'; Default=''; Exemplo='Ex.: C:\Videos\Convertidos'; Pasta=$true }
+                                            @{ Nome='SobrescreverExistente'; Rotulo='Sobrescrever se já existir arquivo com o mesmo nome no destino'; Tipo='switch'; Default=$false }
+                                          ) }
+        [pscustomobject]@{ Cat='Ferramentas'; Titulo='Comprimir vídeos (WhatsApp e e-mail)'; Func='Compress-Videos'; Desc='Reduz o tamanho de vídeos (MP4, MKV, AVI, MOV...) via ffmpeg, salvando como "nome_comprimido.mp4"; o ORIGINAL nunca é alterado nem apagado. Perfil Leve (qualidade alta, até 1080p), Médio (equilíbrio, até 720p) ou Forte (bem menor, até 480p). Se preencher "Tamanho máximo (MB)", o script calcula o bitrate pela duração para ficar nesse tamanho e o perfil é ignorado. Se o resultado não ficar menor que o original, é descartado. Requer ffmpeg no PATH (winget install Gyan.FFmpeg).'; Destr=$false; Params=@(
+                                            @{ Nome='SourceFiles'; Rotulo='Vídeo(s) de origem'; Tipo='files'; Default=''; Exemplo='Clique no botão para escolher um ou mais arquivos (pode clicar de novo para somar).'; Arquivo=$true }
+                                            @{ Nome='DestFolder'; Rotulo='Pasta de destino (vazio = mesma pasta do vídeo)'; Tipo='text'; Default=''; Exemplo='Ex.: C:\Videos\Menores'; Pasta=$true }
+                                            @{ Nome='Perfil'; Rotulo='Perfil de compressão'; Tipo='choice'; Default='Medio'; Opcoes=@('Leve','Medio','Forte') }
+                                            @{ Nome='TamanhoAlvoMB'; Rotulo='Tamanho máximo por vídeo, em MB (opcional; vazio = usa o perfil)'; Tipo='text'; Default=''; Exemplo='Ex.: 15 (o script calcula pela duração; fica próximo, com margem de 8%)' }
+                                            @{ Nome='SobrescreverExistente'; Rotulo='Sobrescrever se já existir o arquivo "_comprimido" no destino'; Tipo='switch'; Default=$false }
+                                          ) }
+        [pscustomobject]@{ Cat='Ferramentas'; Titulo='Organizar fotos e vídeos (CamFix)'; Func='Invoke-CamFix'; Desc='Porta do script pessoal CamFix. rename: renomeia fotos e vídeos pela data EXIF (requer exiftool no PATH). clean: remove espaços duplicados no nome. emptyfolders: remove pastas vazias (sempre recursivo). dedupe-suffix: MOVE (não apaga) arquivos "nome 2.ext" que já têm um "nome.ext" para a subpasta _DUPLICADOS_PADRAO, para revisão.'; Destr=$true; Params=@(
+                                            @{ Nome='Command'; Rotulo='O que fazer'; Tipo='choice'; Default='rename'; Opcoes=@('clean','dedupe-suffix','emptyfolders','rename') }
+                                            @{ Nome='Path'; Rotulo='Pasta-raiz'; Tipo='text'; Default=''; Exemplo='Ex.: D:\Fotos\Viagem'; Pasta=$true }
+                                            @{ Nome='Recurse'; Rotulo='Incluir subpastas (emptyfolders já é sempre recursivo)'; Tipo='switch'; Default=$false }
+                                            @{ Nome='IncludeVideos'; Rotulo='(só rename) Também renomear vídeos pela data EXIF'; Tipo='switch'; Default=$false }
+                                            @{ Nome='AllFiles'; Rotulo='(só rename) Renomear qualquer arquivo, não só fotos e vídeos conhecidos'; Tipo='switch'; Default=$false }
+                                          ) }
+    )
+
+    # Normaliza: toda ação tem Params e Cartao (vazios quando não se aplicam).
+    foreach ($acao in $acoes) {
+        if ($acao.PSObject.Properties.Name -notcontains 'Params') { Add-Member -InputObject $acao -NotePropertyName Params -NotePropertyValue @() }
+        if ($acao.PSObject.Properties.Name -notcontains 'Cartao') { Add-Member -InputObject $acao -NotePropertyName Cartao -NotePropertyValue $null }
+    }
+    return $acoes
+}
+
 # Abre a interface grafica (WPF). Carrega Gui.ps1 do lado do script; se nao existir
 # (execucao via 'irm | iex', sem arquivo local), baixa do repositorio para o TEMP.
 function Show-Gui {
