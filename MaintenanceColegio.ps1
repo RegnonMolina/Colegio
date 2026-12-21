@@ -76,10 +76,8 @@ Write-Host "--------------------------------------------------------------------
 # =========================================================================
 
 # Configurações globais do PowerShell
-# CORREÇÃO #2 (auditoria): 'None' desligava TODAS as confirmações e anulava o
-# ShouldProcess das funções de remoção (a "segurança" ficava só cosmética).
-# Revertido para o comportamento padrão do PowerShell: operações destrutivas com
-# ConfirmImpact='High' passam a pedir confirmação.
+# ConfirmPreference fica no padrão do PowerShell: 'None' desligaria todas as confirmações e anularia o
+# ShouldProcess das funções de remoção (ConfirmImpact='High').
 # >>> Para rodar 100% silencioso de novo (como era antes), descomente a linha abaixo:
 # $global:ConfirmPreference = 'None'
 $global:ProgressPreference = 'Continue'
@@ -88,10 +86,33 @@ $global:WarningPreference = 'Continue'
 $global:VerbosePreference = 'SilentlyContinue'
 $global:DebugPreference = 'SilentlyContinue'
 
+# Caminhos e níveis de log. São funções (e não variáveis) porque o runspace da GUI só copia funções
+# com hífen no nome: assim os dois lados enxergam a mesma fonte.
+function Get-SupremoPastaLogs { return 'C:\ScriptsLogs' }
+
+function Get-SupremoLogPath { return "$(Get-SupremoPastaLogs)\$env:COMPUTERNAME-ScriptLog.log" }
+
+function Get-SupremoBackupIPv6 { return "$(Get-SupremoPastaLogs)\ipv6_DisabledComponents.bak" }
+
+function Get-SupremoBackupDns { return "$(Get-SupremoPastaLogs)\dns_backup.json" }
+
+function Get-SupremoNiveisLog {
+    # Tabela única dos níveis de log: Type (valor de -Type), Tag (texto no log em português) e Cor (console).
+    return @(
+        [pscustomobject]@{ Type = 'Info';     Tag = 'INFORMAÇÃO'; Cor = 'Cyan' }
+        [pscustomobject]@{ Type = 'Success';  Tag = 'SUCESSO';    Cor = 'Green' }
+        [pscustomobject]@{ Type = 'Warning';  Tag = 'AVISO';      Cor = 'Yellow' }
+        [pscustomobject]@{ Type = 'Error';    Tag = 'ERRO';       Cor = 'Red' }
+        [pscustomobject]@{ Type = 'Debug';    Tag = 'DEPURAÇÃO';  Cor = 'DarkGray' }
+        [pscustomobject]@{ Type = 'Verbose';  Tag = 'VERBOSE';    Cor = 'Gray' }
+        [pscustomobject]@{ Type = 'Critical'; Tag = 'CRÍTICO';    Cor = 'Magenta' }
+    )
+}
+
 # Configurações do script
 $ScriptConfig = @{
     Version = "2.4.0"
-    LogFilePath = "C:\ScriptsLogs\$env:COMPUTERNAME-ScriptLog.log"
+    LogFilePath = Get-SupremoLogPath
     ConfirmBeforeDestructive = $true
     Cleanup = @{
         CleanTemporaryFiles = $true
@@ -140,27 +161,19 @@ $ScriptConfig = @{
     }
 }
 
-# Detecta Windows 11 (build >= 22000) — usado por Grant-UITweaks e afins (antes $IsWindows11 nunca era definido).
+# Windows 11 = build >= 22000 (usado por Grant-UITweaks e afins)
 $global:IsWindows11 = ([Environment]::OSVersion.Version.Build -ge 22000)
 
-# Inicializa o arquivo de log
 Set-Content -Path $ScriptConfig.LogFilePath -Value "" -Encoding UTF8 -ErrorAction SilentlyContinue | Out-Null
 
 # Configura TLS 1.2 para downloads seguros
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-# Cores para logs
-$global:defaultColors = @{
-    'Info' = 'Cyan'
-    'Success' = 'Green'
-    'Warning' = 'Yellow'
-    'Error' = 'Red'
-    'Debug' = 'DarkGray'
-    'Verbose' = 'Gray'
-    'Critical' = 'Magenta' # Novo nível para erros graves
-}
+# Cores para logs (a GUI copia este global para o runspace)
+$global:defaultColors = @{}
+foreach ($nivel in Get-SupremoNiveisLog) { $global:defaultColors[$nivel.Type] = $nivel.Cor }
+Remove-Variable nivel
 
-# Verifica privilégios administrativos
 if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     # Write-Host (não Write-Log): esta checagem roda no load, ANTES da definição de Write-Log.
     Write-Host "Este script precisa ser executado como Administrador. Feche e execute o PowerShell como Administrador." -ForegroundColor Red
@@ -173,7 +186,6 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 # =========================================================================
 # 📝 Função de Log Personalizada 
 
-# Ajustada a função Write-Log para usar cores
 # region → FUNÇÕES DE LOGGING
 
 function Get-CmsPastaTecnologia {
@@ -200,20 +212,14 @@ function Write-Log {
         [string]$Type = "Info" # Pode ser Info, Error, Success, Warning, Debug, Critical
     )
 
-    # Obter o nome do computador
-    $computerName = $env:COMPUTERNAME # ou [System.Environment]::MachineName
-
-    # Fonte única do caminho de log: $ScriptConfig.LogFilePath (antes ele ficava morto e este
-    # caminho era hardcoded em paralelo — duas verdades divergentes).
-    $logFilePath = if ($ScriptConfig -and $ScriptConfig.LogFilePath) { $ScriptConfig.LogFilePath } else { "C:\ScriptsLogs\$computerName-ScriptLog.log" }
+    # Fonte única do caminho de log: $ScriptConfig.LogFilePath; no runspace da GUI ele pode faltar, então há o fallback.
+    $logFilePath = if ($ScriptConfig -and $ScriptConfig.LogFilePath) { $ScriptConfig.LogFilePath } else { Get-SupremoLogPath }
     $logBaseDirectory = Split-Path $logFilePath -Parent
 
-    # Criar o diretório de log se ele não existir
     try {
         if (-not (Test-Path $logBaseDirectory)) {
             New-Item -Path $logBaseDirectory -ItemType Directory -Force | Out-Null
-            # CORREÇÃO #12 (auditoria): conceder permissão de escrita explícita ao usuário atual,
-            # evitando falha silenciosa de log por ACL herdada restritiva.
+            # Permissão de escrita explícita ao usuário atual: evita falha silenciosa de log por ACL herdada restritiva.
             try {
                 $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
                 $acl = Get-Acl $logBaseDirectory
@@ -232,29 +238,19 @@ function Write-Log {
         $logFilePath = $null
     }
 
-    # Mapear tipos de log para português
-    $tipoPortugues = switch ($Type.ToLower()) {
-        "info" { "INFORMAÇÃO" }
-        "error" { "ERRO" }
-        "success" { "SUCESSO" }
-        "warning" { "AVISO" }
-        "debug" { "DEPURAÇÃO" }
-        "critical" { "CRÍTICO" }
-        default { $Type.ToUpper() } # Caso um tipo desconhecido seja passado
-    }
+    $nivel = Get-SupremoNiveisLog | Where-Object { $_.Type -eq $Type } | Select-Object -First 1
+    # Tipo desconhecido: usa o próprio texto em maiúsculas
+    $tipoPortugues = if ($nivel) { $nivel.Tag } else { $Type.ToUpper() }
 
     # Conta erros para a Rotina Colégio saber se uma etapa falhou de verdade (não só se lançou exceção)
     if ($tipoPortugues -eq 'ERRO' -or $tipoPortugues -eq 'CRÍTICO') { $script:ColegioErrosLog = [int]$script:ColegioErrosLog + 1 }
 
-    # Formatar a data/hora para português (dd/MM/yyyy HH:mm:ss)
     $timestamp = (Get-Date).ToString("dd/MM/yyyy HH:mm:ss")
 
     $logEntry = "[$timestamp] [$tipoPortugues] $Message"
 
-    # Tenta escrever no arquivo de log, se o caminho for válido
     if ($null -ne $logFilePath) {
         try {
-            # Usar Stop para capturar o erro no catch
             Add-Content -Path $logFilePath -Value $logEntry -ErrorAction Stop
         } catch {
             # Se a escrita no arquivo falhar (ex: arquivo bloqueado ou permissão negada),
@@ -263,21 +259,9 @@ function Write-Log {
         }
     }
 
-    # Define as cores padrão para os tipos de mensagem no console
-    $defaultColors = @{
-        'Info' = 'Cyan';
-        'Success' = 'Green';
-        'Warning' = 'Yellow';
-        'Error' = 'Red';
-        'Debug' = 'DarkGray';
-        'Verbose' = 'Gray';
-        'Critical' = 'Magenta';
-    }
-
-    # Obtém a cor correspondente ao tipo da mensagem
-    # Usa 'Gray' como padrão se o tipo não for encontrado
-    $consoleColor = if ($defaultColors.ContainsKey($Type)) {
-        $defaultColors[$Type]
+    # Cor do console: a do nível; 'Gray' se o tipo não for encontrado
+    $consoleColor = if ($nivel) {
+        $nivel.Cor
     } elseif ($Type -as [System.ConsoleColor]) {
         # Chamadas legadas passam o nome da cor (Blue, Yellow, Green...) no lugar de -Type
         [System.ConsoleColor]$Type
@@ -285,7 +269,6 @@ function Write-Log {
         'Gray'
     }
 
-    # Imprime no console com a cor definida
     Write-Host $logEntry -ForegroundColor $consoleColor
 }
 
@@ -346,7 +329,6 @@ function Update-SystemErrorMessage {
         "*The service has not been started.*" {
             $translated = "O serviço não foi iniciado."
         }
-        # Adicione mais traduções conforme identificar erros comuns no seu ambiente
     }
     return $translated
 }
@@ -8738,11 +8720,10 @@ function Start-ScriptSupremo {
     Write-Log "`n🛠️ Iniciando o Script Supremo de Manutenção v$($ScriptConfig.Version)..." -Type Info
 
     try {
-        Show-EnvironmentCheck   # #8/#9/#11: pré-flight (ambiente + baseline de espaço)
+        Show-EnvironmentCheck
 
         if ($Unattended) {
-            # #12: modo desatendido — roda a Rotina Colégio sem menu/prompts e encerra.
-            # Checado ANTES de $Gui de proposito: -Gui agora e' $true por padrao, entao sem
+            # Checado ANTES de $Gui de proposito: -Gui e' $true por padrao, entao sem
             # essa ordem uma automacao com -Unattended (ex.: tarefa agendada) abriria uma
             # janela em vez de rodar silenciosa.
             Write-Log "🤖 Modo desatendido: executando a Rotina Colégio sem menu..." -Type Warning
@@ -8752,9 +8733,8 @@ function Start-ScriptSupremo {
         }
 
         if ($Gui) {
-            # Interface grafica (WPF) em vez do menu de texto. NOVO: ligado por padrao --
-            # ao carregar o script (local ou via irm | iex, sem argumentos), a GUI ja abre
-            # direto. Use -Gui:$false pra cair no menu de texto classico.
+            # Ligado por padrao: ao carregar o script (local ou via irm | iex, sem argumentos),
+            # a GUI ja abre direto. Use -Gui:$false pra cair no menu de texto classico.
             Show-Gui
             return
         }
@@ -8767,7 +8747,7 @@ function Start-ScriptSupremo {
 }
 
 # -------------------------------------------------------------------------
-# 🔧 FUNÇÕES AUXILIARES FALTANTES
+# 🔧 FUNÇÕES AUXILIARES
 # -------------------------------------------------------------------------
 
 function Grant-WriteProgress {
@@ -8779,17 +8759,13 @@ function Grant-WriteProgress {
         # Tolera argumentos posicionais extras de chamadores antigos (ignorados)
         [Parameter(ValueFromRemainingArguments = $true)]$Resto
     )
-    # Não depende do $PSCmdlet do chamador: usa o $WhatIfPreference herdado.
     # Em modo WhatIf não exibe Write-Progress para não poluir a saída de debug.
     if (-not $WhatIfPreference) {
         Write-Progress -Activity $Activity -Status $Status -PercentComplete $PercentComplete
     }
 }
 
-# CORREÇÃO #3 (auditoria): unifica os dois nomes históricos (Safe-WriteProgress e
-# Grant-WriteProgress) numa única implementação. Assim as ~181 chamadas existentes de
-# QUALQUER um dos nomes passam a usar a MESMA lógica, sem precisar renomear cada chamada
-# nem depender do fallback aninhado dentro de Invoke-BloatwareReview.
+# Alias de Grant-WriteProgress para as chamadas antigas (mesma lógica).
 function Safe-WriteProgress {
     param(
         [string]$Activity,
@@ -8844,16 +8820,15 @@ function Test-CommandExists {
 }
 
 # -------------------------------------------------------------------------
-# HELPERS ADICIONADOS (pré-flight, relatório e leitura de menu padronizada)
+# HELPERS (pré-flight, relatório e leitura de menu padronizada)
 # -------------------------------------------------------------------------
 
-# #10: leitor único de tecla de menu — retorna o caractere em MAIÚSCULO. Substitui a
-# mistura de [Console]::ReadKey().Key (enum) x RawUI.ReadKey().Character (char).
+# Leitor único de tecla de menu: devolve o caractere em MAIÚSCULO.
 function Read-MenuKey {
     return [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
 }
 
-# #11: espaço livre (GB) no drive informado (padrão: drive do sistema).
+# Espaço livre (GB) no drive informado (padrão: drive do sistema).
 function Get-FreeSpaceGB {
     param([string]$Drive = $env:SystemDrive)
     try {
@@ -8863,7 +8838,7 @@ function Get-FreeSpaceGB {
     } catch { return $null }
 }
 
-# #8/#9/#11: verificação de ambiente antes do menu — não altera nada, só informa.
+# Verificação de ambiente antes do menu: não altera nada, só informa.
 function Show-EnvironmentCheck {
     Write-Log "=== Verificação de ambiente (pré-flight) ===" -Type Info
     $os = [Environment]::OSVersion.Version
@@ -8893,7 +8868,7 @@ function Show-EnvironmentCheck {
     Write-Log "===========================================" -Type Info
 }
 
-# #11: relatório final de espaço liberado (compara com a baseline capturada no pré-flight).
+# Relatório final de espaço liberado (compara com a baseline capturada no pré-flight).
 function Show-CleanupReport {
     $depois = Get-FreeSpaceGB
     if ($null -ne $global:FreeSpaceBaselineGB -and $null -ne $depois) {
