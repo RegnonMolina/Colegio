@@ -337,35 +337,84 @@ function Update-SystemErrorMessage {
 
 #region → FUNÇÕES ORQUESTRADORAS
 
+function New-SupremoEtapa {
+    # Fábrica única de etapa (usada pelas sequências dos orquestradores e por Get-ColegioEtapas).
+    [CmdletBinding()]
+    param($Grupo, $Nome, [Parameter(Mandatory)]$Funcao, $Parametros = $null, [bool]$Rede = $false)
+    [pscustomobject]@{ Grupo = $Grupo; Nome = $Nome; Funcao = $Funcao; Args = $Parametros; PrecisaRede = $Rede }
+}
+
+function Get-SupremoSequencia {
+    # Lista ordenada de etapas de cada orquestrador (Invoke-*). Um item é o nome da função ou um
+    # hashtable @{ Funcao = ...; Parametros = @{...} } quando a função recebe parâmetros.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][ValidateSet('Cleanup', 'Bloatware', 'Diagnose', 'Tweaks', 'Network', 'AppsAndTools', 'Undo', 'UndoFinal')][string]$Nome)
+    $itens = switch ($Nome) {
+        # Clear-DeepSystemCleanup, Clear-Prefetch, Clear-PrintSpooler, Clear-TemporaryFiles, Clear-WUCache,
+        # Clear-WinSxS, Remove-WindowsOld e New-ChkDsk já rodam dentro de Grant-Cleanup (sem repetir aqui).
+        'Cleanup' { 'Clear-EmptyFilesAndFolders', 'Grant-Cleanup', 'Backup-Registry', 'Disable-SMBv1', 'Invoke-DISM-Scan', 'Invoke-SFC-Scan' }
+        'Bloatware' {
+            'Grant-PrivacyAndBloatwarePrevention', 'Remove-SystemBloatware', 'Disable-UnnecessaryServices',
+            'Disable-WindowsRecall', 'Remove-OneDrive-AndRestoreFolders', 'Remove-WindowsOld'
+        }
+        'Diagnose' { 'Invoke-All-DiagnosticsAdvanced', 'Show-DiskUsage', 'Show-SystemInfo', 'Test-Memory' }
+        # Rename-Notebook não entra: exige -NovoNome (use o menu manual).
+        # Show-AutoLoginMenu não entra (interativo, grava senha no registro): fica só no menu manual.
+        'Tweaks' {
+            'Grant-GPORegistrySettings', 'Grant-UITweaks', 'Disable-ActionCenter-Notifications', 'Enable-ClassicContextMenu',
+            'Enable-ClipboardHistory', 'Enable-DarkTheme', 'Enable-OtherMicrosoftUpdates', 'Enable-PrivacyHardening',
+            'Enable-RestartAppsAfterReboot', 'Disable-SMBv1', 'Enable-Sudo', 'Enable-TaskbarEndTask', 'Enable-TaskbarSeconds',
+            'Enable-WindowsHardening', 'Enable-WindowsUpdateFast', 'Grant-ControlPanelTweaks', 'Grant-ExtraTweaks',
+            'Grant-HardenOfficeMacros', 'Grant-PrivacyTweaks',
+            @{ Funcao = 'Grant-WindowsUpdates'; Parametros = @{ Modo = 'Criticas' } },
+            @{ Funcao = 'New-FolderForced'; Parametros = @{ Path = 'C:\SCript' } },
+            'New-SystemRestorePoint', 'Optimize-ExplorerPerformance', 'Optimize-NetworkPerformance', 'Optimize-Volumes',
+            'Grant-SystemOptimizations', 'Set-OptimizedPowerPlan', 'Set-PerformanceTheme', 'Set-VisualPerformance'
+        }
+        'Network' {
+            'Add-WiFiNetwork', 'Clear-ARP', 'Clear-DNS', 'Clear-PrintSpooler', 'Disable-IPv6', 'Install-NetworkPrinters',
+            'Invoke-All-NetworkAdvanced', 'Set-DnsGoogleCloudflare', 'Show-NetworkInfo', 'Test-InternetSpeed'
+        }
+        'AppsAndTools' { 'Install-Applications', 'Update-PowerShell', 'Update-WindowsAndDrivers' }
+        'Undo' {
+            'Grant-ActionCenter-Notifications', 'Restore-ControlPanelTweaks', 'Restore-DefaultIPv6', 'Restore-DefaultUAC',
+            'Restore-OfficeMacros', 'Restore-OneDrive'
+        }
+        # Depois da restauração condicional do registro (feita em Invoke-Undo).
+        'UndoFinal' { 'Restore-VisualPerformanceDefault' }
+    }
+    foreach ($i in $itens) {
+        if ($i -is [hashtable]) { New-SupremoEtapa -Funcao $i.Funcao -Parametros $i.Parametros }
+        else { New-SupremoEtapa -Funcao $i }
+    }
+}
+
+function Invoke-SupremoSequencia {
+    # Executa cada etapa dentro do próprio try/catch: a falha de uma é registrada e a seguinte continua.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][ValidateSet('Cleanup', 'Bloatware', 'Diagnose', 'Tweaks', 'Network', 'AppsAndTools', 'Undo', 'UndoFinal')][string]$Nome)
+    foreach ($etapa in @(Get-SupremoSequencia -Nome $Nome)) {
+        $f = $etapa.Funcao
+        $parametros = if ($etapa.Args) { $etapa.Args } else { @{} }
+        try { & $f @parametros -ErrorAction Stop } catch { Write-Log "ERRO: Falha em ${f}: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
+    }
+}
+
 function Invoke-Cleanup {
     Write-Log "Iniciando o orquestrador de Limpeza e Manutenção Completa..." -Type Info
 
-    # Chame cada função dentro de seu próprio try/catch
-    # Clear-DeepSystemCleanup, Clear-Prefetch, Clear-PrintSpooler, Clear-TemporaryFiles, Clear-WUCache,
-    # Clear-WinSxS, Remove-WindowsOld e New-ChkDsk já rodam dentro de Grant-Cleanup (sem repetir aqui).
-    try { Clear-EmptyFilesAndFolders -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Clear-EmptyFilesAndFolders: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Grant-Cleanup -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-Cleanup: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Backup-Registry -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Backup-Registry: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Disable-SMBv1 -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Disable-SMBv1: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Invoke-DISM-Scan -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Invoke-DISM-Scan: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Invoke-SFC-Scan -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Invoke-SFC-Scan: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
+    Invoke-SupremoSequencia -Nome Cleanup
 
     Write-Log "Todas as rotinas de limpeza e manutenção foram concluídas pelo orquestrador." -Type Success
 
-    Show-CleanupReport   # #11: relatório de espaço liberado (usa a baseline do pré-flight)
-	Show-SuccessMessage
+    Show-CleanupReport   # relatório de espaço liberado (usa a baseline do pré-flight)
+    Show-SuccessMessage
 }
 
 function Invoke-Bloatware {
     Write-Log "Iniciando o orquestrador de Bloatwares..." -Type Info
 
-    try { Grant-PrivacyAndBloatwarePrevention -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-PrivacyAndBloatwarePrevention: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Remove-SystemBloatware -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Remove-SystemBloatware : $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Disable-UnnecessaryServices -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Disable-UnnecessaryServices: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Disable-WindowsRecall -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Disable-WindowsRecall: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    # Remove-SystemBloatware duplicado removido aqui (#6): já é chamado acima nesta mesma rotina.
-    try { Remove-OneDrive-AndRestoreFolders -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Remove-OneDrive-AndRestoreFolders: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Remove-WindowsOld -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Remove-WindowsOld: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error } # Duplicado, verificar
+    Invoke-SupremoSequencia -Nome Bloatware
 
     Write-Log "Todas as rotinas de bloatware foram concluídas pelo orquestrador." -Type Success
 
@@ -375,10 +424,7 @@ function Invoke-Bloatware {
 function Invoke-Diagnose {
     Write-Log "Iniciando o orquestrador de Diagnósticos..." -Type Info
 
-    try { Invoke-All-DiagnosticsAdvanced -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Invoke-All-DiagnosticsAdvanced: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Show-DiskUsage -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Show-DiskUsage: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Show-SystemInfo -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Show-SystemInfo: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Test-Memory -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Test-Memory: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
+    Invoke-SupremoSequencia -Nome Diagnose
 
     Write-Log "Todas as rotinas de diagnósticos foram concluídas pelo orquestrador." -Type Success
 
@@ -388,37 +434,7 @@ function Invoke-Diagnose {
 function Invoke-Tweaks {
     Write-Log "Iniciando o orquestrador de Tweaks..." -Type Info
 
-    try { Grant-GPORegistrySettings -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-GPORegistrySettings: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Grant-UITweaks -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-UITweaks: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Disable-ActionCenter-Notifications -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Disable-ActionCenter-Notifications: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-ClassicContextMenu -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-ClassicContextMenu: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-ClipboardHistory -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-ClipboardHistory: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-DarkTheme -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-DarkTheme: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-OtherMicrosoftUpdates -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-OtherMicrosoftUpdates: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-PrivacyHardening -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-PrivacyHardening: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-RestartAppsAfterReboot -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-RestartAppsAfterReboot: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Disable-SMBv1 -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Disable-SMBv1: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error } # (era Enable-SMBv1, que sem o switch desativava; agora Enable-SMBv1 habilita de fato)
-    try { Enable-Sudo -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-Sudo: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-TaskbarEndTask -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-TaskbarEndTask: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-TaskbarSeconds -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-TaskbarSeconds: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-WindowsHardening -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-WindowsHardening: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-WindowsUpdateFast -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-WindowsUpdateFast: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Grant-ControlPanelTweaks -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-ControlPanelTweaks: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Grant-ExtraTweaks -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-ExtraTweaks: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Grant-HardenOfficeMacros -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-HardenOfficeMacros: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Grant-PrivacyTweaks -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-PrivacyTweaks: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Grant-WindowsUpdates -Modo Criticas -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-WindowsUpdates: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { New-FolderForced -Path "C:\SCript" -ErrorAction Stop } catch { Write-Log "ERRO: Falha em New-FolderForced: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { New-SystemRestorePoint -ErrorAction Stop } catch { Write-Log "ERRO: Falha em New-SystemRestorePoint: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Optimize-ExplorerPerformance -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Optimize-ExplorerPerformance: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Optimize-NetworkPerformance -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Optimize-NetworkPerformance: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Optimize-Volumes -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Optimize-Volumes: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Grant-SystemOptimizations -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-SystemOptimizations: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    # Rename-Notebook não é chamado aqui: exige -NovoNome (use o menu manual).
-    try { Set-OptimizedPowerPlan -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Set-OptimizedPowerPlan: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Set-PerformanceTheme -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Set-PerformanceTheme: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Set-VisualPerformance -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Set-VisualPerformance: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    # Show-AutoLoginMenu não é chamado aqui (interativo, grava senha no registro): fica só no menu manual.
+    Invoke-SupremoSequencia -Nome Tweaks
 
     Write-Log "Todas as rotinas de tweaks foram concluídas pelo orquestrador." -Type Success
 
@@ -428,16 +444,7 @@ function Invoke-Tweaks {
 function Invoke-NetworkUtilities {
     Write-Log "Iniciando o orquestrador de Redes..." -Type Info
 
-    try { Add-WiFiNetwork -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Add-WiFiNetwork: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Clear-ARP -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Clear-ARP: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Clear-DNS -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Clear-DNS: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Clear-PrintSpooler -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Clear-PrintSpooler: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error } # Duplicado, verificar
-    try { Disable-IPv6 -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Disable-IPv6: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Install-NetworkPrinters -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Install-NetworkPrinters: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Invoke-All-NetworkAdvanced -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Invoke-All-NetworkAdvanced: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Set-DnsGoogleCloudflare -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Set-DnsGoogleCloudflare: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Show-NetworkInfo -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Show-NetworkInfo: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Test-InternetSpeed -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Test-InternetSpeed: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
+    Invoke-SupremoSequencia -Nome Network
 
     Write-Log "Todas as rotinas de redes foram concluídas pelo orquestrador." -Type Success
 
@@ -449,9 +456,7 @@ function Invoke-NetworkUtilities {
 function Invoke-AppsAndTools {
     Write-Log "Iniciando o orquestrador de Instalação e Ferramentas..." -Type Info
 
-    try { Install-Applications -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Install-Applications: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Update-PowerShell -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Update-PowerShell: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Update-WindowsAndDrivers -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Update-WindowsAndDrivers: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
+    Invoke-SupremoSequencia -Nome AppsAndTools
 
     Write-Log "Todas as rotinas de instalação e ferramentas foram concluídas pelo orquestrador." -Type Success
 
@@ -463,12 +468,7 @@ function Invoke-Undo {
     param([string]$BkpPath)
     Write-Log "Iniciando o orquestrador de Restauração..." -Type Info
 
-    try { Grant-ActionCenter-Notifications -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-ActionCenter-Notifications: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Restore-ControlPanelTweaks -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Restore-ControlPanelTweaks: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Restore-DefaultIPv6 -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Restore-DefaultIPv6: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Restore-DefaultUAC -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Restore-DefaultUAC: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Restore-OfficeMacros -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Restore-OfficeMacros: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Restore-OneDrive -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Restore-OneDrive: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
+    Invoke-SupremoSequencia -Nome Undo
     if ($BkpPath -and (Test-Path -LiteralPath $BkpPath)) {
         try {
             Restore-Registry -BkpPath $BkpPath -ErrorAction Stop
@@ -479,7 +479,7 @@ function Invoke-Undo {
     } else {
         Write-Log "Restauração do registro ignorada: nenhum caminho de backup informado (-BkpPath)." -Type Info
     }
-    try { Restore-VisualPerformanceDefault -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Restore-VisualPerformanceDefault: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
+    Invoke-SupremoSequencia -Nome UndoFinal
 
     Write-Log "Orquestrador de restauração finalizado (consulte as linhas acima para o que foi desfeito ou ignorado)." -Type Success
 
@@ -537,49 +537,43 @@ function Get-ColegioEtapas {
     [CmdletBinding()]
     param([switch]$Wifi, [switch]$Apps, [switch]$Personalizacao)
     $lista = New-Object System.Collections.Generic.List[object]
-    $novo = {
-        param($Grupo, $Nome, $Funcao, $Parametros = $null, [bool]$Rede = $false)
-        [pscustomobject]@{ Grupo = $Grupo; Nome = $Nome; Funcao = $Funcao; Args = $Parametros; PrecisaRede = $Rede }
-    }
-    $lista.Add((& $novo 'Segurança' 'Ponto de restauração' 'New-SystemRestorePoint'))
-    $lista.Add((& $novo 'Segurança' 'Backup do registro' 'Backup-Registry'))
-    if ($Wifi) { $lista.Add((& $novo 'Rede' 'Wi-Fi VemProMundo - Adm' 'Add-WiFiNetwork')) }
-    $lista.Add((& $novo 'Atualizações' 'Outros produtos Microsoft' 'Enable-OtherMicrosoftUpdates'))
-    $lista.Add((& $novo 'Atualizações' 'Windows Update acelerado' 'Enable-WindowsUpdateFast'))
-    $lista.Add((& $novo 'Atualizações' 'Atualizações críticas do Windows' 'Grant-WindowsUpdates' @{ Modo = 'Criticas' } $true))
-    if ($Apps) { $lista.Add((& $novo 'Apps' 'Instalar aplicativos' 'Install-Applications' $null $true)) }
-    $lista.Add((& $novo 'Remoções' 'OneDrive' 'Remove-OneDrive-AndRestoreFolders'))
-    $lista.Add((& $novo 'Remoções' 'Bloatware padrão' 'Remove-SystemBloatware'))
-    $lista.Add((& $novo 'Remoções' 'Windows Recall' 'Disable-WindowsRecall'))
-    # Privacidade: função consolidada, quando existir; senão a antiga equivalente
-    $privacidade = if (Get-Command Set-PrivacyBaseline -CommandType Function -ErrorAction SilentlyContinue) { 'Set-PrivacyBaseline' } else { 'Enable-PrivacyHardening' }
-    $lista.Add((& $novo 'Privacidade e segurança' 'Privacidade' $privacidade))
-    $lista.Add((& $novo 'Privacidade e segurança' 'Notificações da Central de Ações' 'Disable-ActionCenter-Notifications'))
-    $lista.Add((& $novo 'Privacidade e segurança' 'IPv6' 'Disable-IPv6'))
-    $lista.Add((& $novo 'Privacidade e segurança' 'Serviços desnecessários' 'Disable-UnnecessaryServices'))
-    $lista.Add((& $novo 'Privacidade e segurança' 'SMBv1' 'Disable-SMBv1'))
-    $lista.Add((& $novo 'Privacidade e segurança' 'Reforço do Windows' 'Enable-WindowsHardening'))
-    $lista.Add((& $novo 'Privacidade e segurança' 'GPO e registro' 'Grant-GPORegistrySettings'))
-    $lista.Add((& $novo 'Ajustes' 'Painel de controle' 'Grant-ControlPanelTweaks'))
-    $lista.Add((& $novo 'Ajustes' 'Interface' 'Grant-UITweaks'))
-    $lista.Add((& $novo 'Ajustes' 'Otimizações do sistema' 'Grant-SystemOptimizations'))
-    $lista.Add((& $novo 'Ajustes' 'Explorer' 'Optimize-ExplorerPerformance'))
-    $lista.Add((& $novo 'Ajustes' 'Desempenho de rede' 'Optimize-NetworkPerformance'))
-    $lista.Add((& $novo 'Ajustes' 'Plano de energia' 'Set-OptimizedPowerPlan'))
-    $lista.Add((& $novo 'Ajustes' 'Efeitos visuais' 'Set-VisualPerformance'))
-    $lista.Add((& $novo 'Ajustes' 'Tema de desempenho' 'Set-PerformanceTheme'))
-    $lista.Add((& $novo 'Ajustes' 'Reabrir apps após reiniciar' 'Enable-RestartAppsAfterReboot'))
+    $lista.Add((New-SupremoEtapa 'Segurança' 'Ponto de restauração' 'New-SystemRestorePoint'))
+    $lista.Add((New-SupremoEtapa 'Segurança' 'Backup do registro' 'Backup-Registry'))
+    if ($Wifi) { $lista.Add((New-SupremoEtapa 'Rede' 'Wi-Fi VemProMundo - Adm' 'Add-WiFiNetwork')) }
+    $lista.Add((New-SupremoEtapa 'Atualizações' 'Outros produtos Microsoft' 'Enable-OtherMicrosoftUpdates'))
+    $lista.Add((New-SupremoEtapa 'Atualizações' 'Windows Update acelerado' 'Enable-WindowsUpdateFast'))
+    $lista.Add((New-SupremoEtapa 'Atualizações' 'Atualizações críticas do Windows' 'Grant-WindowsUpdates' @{ Modo = 'Criticas' } $true))
+    if ($Apps) { $lista.Add((New-SupremoEtapa 'Apps' 'Instalar aplicativos' 'Install-Applications' $null $true)) }
+    $lista.Add((New-SupremoEtapa 'Remoções' 'OneDrive' 'Remove-OneDrive-AndRestoreFolders'))
+    $lista.Add((New-SupremoEtapa 'Remoções' 'Bloatware padrão' 'Remove-SystemBloatware'))
+    $lista.Add((New-SupremoEtapa 'Remoções' 'Windows Recall' 'Disable-WindowsRecall'))
+    $lista.Add((New-SupremoEtapa 'Privacidade e segurança' 'Privacidade' 'Set-PrivacyBaseline'))
+    $lista.Add((New-SupremoEtapa 'Privacidade e segurança' 'Notificações da Central de Ações' 'Disable-ActionCenter-Notifications'))
+    $lista.Add((New-SupremoEtapa 'Privacidade e segurança' 'IPv6' 'Disable-IPv6'))
+    $lista.Add((New-SupremoEtapa 'Privacidade e segurança' 'Serviços desnecessários' 'Disable-UnnecessaryServices'))
+    $lista.Add((New-SupremoEtapa 'Privacidade e segurança' 'SMBv1' 'Disable-SMBv1'))
+    $lista.Add((New-SupremoEtapa 'Privacidade e segurança' 'Reforço do Windows' 'Enable-WindowsHardening'))
+    $lista.Add((New-SupremoEtapa 'Privacidade e segurança' 'GPO e registro' 'Grant-GPORegistrySettings'))
+    $lista.Add((New-SupremoEtapa 'Ajustes' 'Painel de controle' 'Grant-ControlPanelTweaks'))
+    $lista.Add((New-SupremoEtapa 'Ajustes' 'Interface' 'Grant-UITweaks'))
+    $lista.Add((New-SupremoEtapa 'Ajustes' 'Otimizações do sistema' 'Grant-SystemOptimizations'))
+    $lista.Add((New-SupremoEtapa 'Ajustes' 'Explorer' 'Optimize-ExplorerPerformance'))
+    $lista.Add((New-SupremoEtapa 'Ajustes' 'Desempenho de rede' 'Optimize-NetworkPerformance'))
+    $lista.Add((New-SupremoEtapa 'Ajustes' 'Plano de energia' 'Set-OptimizedPowerPlan'))
+    $lista.Add((New-SupremoEtapa 'Ajustes' 'Efeitos visuais' 'Set-VisualPerformance'))
+    $lista.Add((New-SupremoEtapa 'Ajustes' 'Tema de desempenho' 'Set-PerformanceTheme'))
+    $lista.Add((New-SupremoEtapa 'Ajustes' 'Reabrir apps após reiniciar' 'Enable-RestartAppsAfterReboot'))
     if ($Personalizacao) {
-        $lista.Add((& $novo 'Personalização' 'Menu de contexto clássico' 'Enable-ClassicContextMenu'))
-        $lista.Add((& $novo 'Personalização' 'Histórico da área de transferência' 'Enable-ClipboardHistory'))
-        $lista.Add((& $novo 'Personalização' 'Tema escuro' 'Enable-DarkTheme'))
-        $lista.Add((& $novo 'Personalização' 'sudo do Windows' 'Enable-Sudo'))
-        $lista.Add((& $novo 'Personalização' 'Finalizar tarefa na barra' 'Enable-TaskbarEndTask'))
-        $lista.Add((& $novo 'Personalização' 'Segundos no relógio' 'Enable-TaskbarSeconds'))
+        $lista.Add((New-SupremoEtapa 'Personalização' 'Menu de contexto clássico' 'Enable-ClassicContextMenu'))
+        $lista.Add((New-SupremoEtapa 'Personalização' 'Histórico da área de transferência' 'Enable-ClipboardHistory'))
+        $lista.Add((New-SupremoEtapa 'Personalização' 'Tema escuro' 'Enable-DarkTheme'))
+        $lista.Add((New-SupremoEtapa 'Personalização' 'sudo do Windows' 'Enable-Sudo'))
+        $lista.Add((New-SupremoEtapa 'Personalização' 'Finalizar tarefa na barra' 'Enable-TaskbarEndTask'))
+        $lista.Add((New-SupremoEtapa 'Personalização' 'Segundos no relógio' 'Enable-TaskbarSeconds'))
     }
-    $lista.Add((& $novo 'Limpeza' 'Arquivos e pastas vazios' 'Clear-EmptyFilesAndFolders'))
-    $lista.Add((& $novo 'Limpeza' 'Limpeza completa' 'Grant-Cleanup'))
-    $lista.Add((& $novo 'Relatório' 'Informações de rede' 'Show-NetworkInfo'))
+    $lista.Add((New-SupremoEtapa 'Limpeza' 'Arquivos e pastas vazios' 'Clear-EmptyFilesAndFolders'))
+    $lista.Add((New-SupremoEtapa 'Limpeza' 'Limpeza completa' 'Grant-Cleanup'))
+    $lista.Add((New-SupremoEtapa 'Relatório' 'Informações de rede' 'Show-NetworkInfo'))
     return $lista.ToArray()
 }
 
@@ -690,7 +684,7 @@ function Invoke-Colegio {
     if ($pre.ReinicioPendente -or $resultados.Count -gt 0) {
         Write-Log "Reinicie o computador quando possível para concluir as alterações (a rotina não reinicia sozinha)." -Type Info
     }
-    $logCaminho = if ($ScriptConfig -and $ScriptConfig.LogFilePath) { $ScriptConfig.LogFilePath } else { "C:\ScriptsLogs\$env:COMPUTERNAME-ScriptLog.log" }
+    $logCaminho = if ($ScriptConfig -and $ScriptConfig.LogFilePath) { $ScriptConfig.LogFilePath } else { Get-SupremoLogPath }
     Write-Log "Log completo em: $logCaminho" -Type Info
     if ($falhas -eq 0) { Write-Log "Todas as etapas da Rotina Colégio concluíram sem falhas." -Type Success; Show-SuccessMessage }
     else { Write-Log "A Rotina Colégio terminou com $falhas etapa(s) com falha. Veja o resumo acima." -Type Warning }
