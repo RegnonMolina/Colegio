@@ -3416,53 +3416,22 @@ function Update-PowerShell {
     }
 }
 
-function Install-PowerShellProfile {
+function Get-PerfilSupremoTexto {
     <#
     .SYNOPSIS
-        Instala/atualiza o perfil PowerShell de produtividade (logs, limpeza,
-        rede, PSReadLine/oh-my-posh/Terminal-Icons/zoxide/PSFzf) no notebook
-        onde este script está rodando.
+        Devolve um trecho do texto do perfil PowerShell entregue por Install-PowerShellProfile.
     .DESCRIPTION
-        Grava uma cópia "limpa" do perfil pessoal do Regnon
-        (Microsoft.PowerShell_profile.ps1) em $PROFILE.CurrentUserCurrentHost
-        desta máquina. "Limpa" porque tira 3 itens que só existem no
-        computador pessoal dele e não fariam sentido/não funcionariam em
-        outro notebook: a função Projetos (abre um script do Google Drive
-        pessoal), a função Megasync/mega (idem, aponta pra outro script
-        pessoal — e ainda estava duplicada 2x no arquivo original) e o
-        alias Camfix (que virou a função Invoke-CamFix deste mesmo script,
-        na categoria Ferramentas — não precisa mais do alias). O resto é
-        idêntico ao perfil original: funções de log/limpeza/rede, aliases,
-        e o bloco de "power-ups" (PSReadLine, Terminal-Icons, zoxide, PSFzf,
-        oh-my-posh — cada um só ativa se a ferramenta já estiver instalada
-        na máquina, então não quebra nada se faltar alguma).
-
-        NÃO sobrescreve o perfil existente: o perfil do Supremo vai para o
-        arquivo próprio ScriptSupremo.profile.ps1 (UTF-8 com BOM, na mesma
-        pasta do perfil) e ao perfil existente é anexada UMA linha de dot-source
-        protegida por Test-Path, depois de backup em
-        C:\ScriptsLogs\PerfilPowerShell_Backup_<data>\ (a menos que -SemBackup).
-        Se a pasta do perfil tiver Skills\*.skill.ps1 ou o perfil for v2
-        (núcleo + skills), aborta com aviso e não altera nada.
-        Suporta -WhatIf/-Confirm. Depois de instalado, é preciso abrir um
-        novo terminal (ou rodar ". $PROFILE") pra carregar.
-    .PARAMETER Modo
-        Basico (padrão): perfil completo em um arquivo, como antes.
-        Aprimorado: núcleo enxuto + skills (ScriptSupremo\Skills\*.skill.ps1)
-        carregadas sob demanda; liste com o comando Get-Skills (alias skills).
-    .PARAMETER SemBackup
-        Desativa o backup automático antes de alterar arquivos existentes.
-    .EXAMPLE
-        Install-PowerShellProfile
+        O texto dos here-strings é conteúdo entregue às máquinas, não código deste script:
+        não reformatar nem "limpar" (cada byte vai para o arquivo do perfil).
+        Basico  = perfil completo do modo Básico.
+        NucleoA = cabeçalho do modo Aprimorado (antes das funções-base).
+        NucleoB = restante do núcleo do modo Aprimorado (antes dos power-ups).
     #>
-    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
-    param(
-        [ValidateSet('Basico', 'Aprimorado')]
-        [string]$Modo = 'Basico',
-        [switch]$SemBackup
-    )
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][ValidateSet('Basico', 'NucleoA', 'NucleoB')][string]$Parte)
 
-    $conteudoProfile = @'
+    switch ($Parte) {
+        'Basico' { @'
 ###############################################
 #          ⚡ PERFIL POWERHELL UNIFICADO 100%  #
 #          Código completo, funções e aliases #
@@ -4092,93 +4061,8 @@ if (Get-Command oh-my-posh -ErrorAction SilentlyContinue) {
     }
 }
 # ======================= FIM DOS POWER-UPS ==================================
-'@
-
-    $activity = "Instalação do Perfil PowerShell"
-
-    try {
-        $destino = $PROFILE.CurrentUserCurrentHost
-        Grant-WriteProgress -Activity $activity -Status "Preparando..." -PercentComplete 10
-        $pastaDestino = Split-Path -Parent $destino
-        $arquivoSupremo = Join-Path $pastaDestino 'ScriptSupremo.profile.ps1'
-        $pastaSkills = Join-Path $pastaDestino 'ScriptSupremo\Skills'
-        $utf8Bom = New-Object System.Text.UTF8Encoding($true)
-
-        # (a) Perfil v2 (núcleo + Skills\*.skill.ps1) ou pasta Skills do usuário: não mexe em nada.
-        $pastaSkillsUsuario = Join-Path $pastaDestino 'Skills'
-        $temSkillsUsuario = $false
-        if (Test-Path -LiteralPath $pastaSkillsUsuario) {
-            $temSkillsUsuario = (@(Get-ChildItem -LiteralPath $pastaSkillsUsuario -Filter '*.skill.ps1' -File -ErrorAction SilentlyContinue)).Count -gt 0
-        }
-        $ehPerfilV2 = $false
-        if (Test-Path -LiteralPath $destino) {
-            $ehPerfilV2 = [bool](Select-String -LiteralPath $destino -Pattern 'SkillsRoot|SkillsIndex|\.skill\.ps1' -Quiet -ErrorAction SilentlyContinue)
-        }
-        if ($temSkillsUsuario -or $ehPerfilV2) {
-            Write-Log "Perfil v2 (Skills\*.skill.ps1) detectado em '$pastaDestino'. Instalação abortada, nenhuma alteração feita." -Type Warning
-            return
-        }
-
-        if (-not (Test-Path -LiteralPath $pastaDestino)) {
-            if ($PSCmdlet.ShouldProcess($pastaDestino, "criar pasta do profile")) {
-                if (-not (Test-ModoSimulacao)) { New-Item -ItemType Directory -Path $pastaDestino -Force -ErrorAction Stop | Out-Null }
-            }
-        }
-
-        # (c) Monta o conteúdo do arquivo próprio: básico = perfil embutido; aprimorado = núcleo enxuto + skills.
-        $conteudoFinal = $conteudoProfile
-        $skillsGeradas = @{}
-        if ($Modo -eq 'Aprimorado') {
-            $erros = $null
-            $ast = [System.Management.Automation.Language.Parser]::ParseInput($conteudoProfile, [ref]$null, [ref]$erros)
-            $funcoes = @{}
-            foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) { $funcoes[$f.Name] = $f.Extent.Text }
-            # Aliases do perfil embutido: nome -> comando
-            $aliasesPerfil = @{}
-            foreach ($m in [regex]::Matches($conteudoProfile, '(?m)^Set-Alias\s+(\S+)\s+(\S+)')) { $aliasesPerfil[$m.Groups[1].Value] = $m.Groups[2].Value }
-
-            $grupos = [ordered]@{
-                limpeza    = @{ Desc = 'Limpeza e otimização do sistema'; Funcs = @('Clear-DeepSystemCleanup', 'Clear-Prefetch', 'Clear-PrintSpooler', 'Clear-TemporaryFiles', 'Clear-WinSxS', 'Clear-WUCache', 'Grant-Cleanup', 'New-ChkDsk', 'Optimize-Volumes', 'Remove-WindowsOld') }
-                rede       = @{ Desc = 'Rede: ARP, DNS e IPv6'; Funcs = @('Clear-ARP', 'Clear-DNS', 'Disable-IPv6', 'Set-DnsGoogleCloudflare') }
-                utilidades = @{ Desc = 'Utilidades gerais (log, explorer, informações do sistema)'; Funcs = @('flushdns', 'Get-Log', 'Restart-Explorer', 'sysinfo') }
-            }
-            foreach ($nomeGrupo in $grupos.Keys) {
-                $g = $grupos[$nomeGrupo]
-                $corpo = New-Object System.Collections.Generic.List[string]
-                $aliasesGrupo = New-Object System.Collections.Generic.List[string]
-                foreach ($fn in $g.Funcs) {
-                    if (-not $funcoes.ContainsKey($fn)) { throw "Função '$fn' não encontrada no perfil embutido (skill $nomeGrupo)." }
-                    # "function global:" garante que a função fique visível depois do dot-source dentro de Import-Skill
-                    $corpo.Add(($funcoes[$fn] -replace '^function\s+', 'function global:'))
-                    $corpo.Add('')
-                }
-                foreach ($a in ($aliasesPerfil.Keys | Sort-Object)) {
-                    if ($g.Funcs -contains $aliasesPerfil[$a]) {
-                        $aliasesGrupo.Add("$a=$($aliasesPerfil[$a])")
-                        $corpo.Add("Set-Alias -Name $a -Value $($aliasesPerfil[$a]) -Scope Global")
-                    }
-                }
-                $cabecalho = @(
-                    "# Skill: $nomeGrupo",
-                    "# Descrição: $($g.Desc)",
-                    "# Comandos: $($g.Funcs -join ', ')",
-                    "# Aliases: $($aliasesGrupo -join ', ')",
-                    '# Gerada pelo Script Supremo (Install-PowerShellProfile -Modo Aprimorado). Carregada sob demanda.',
-                    ''
-                )
-                $skillsGeradas["$nomeGrupo.skill.ps1"] = (($cabecalho + $corpo) -join "`r`n")
-            }
-
-            $nomesNucleo = 'Confirm-User', 'Grant-WriteProgress', 'Protect-Action', 'Require-Admin', 'Test-IsAdmin', 'Update-SystemErrorMessage', 'Write-Log'
-            $textoNucleo = ($nomesNucleo | ForEach-Object {
-                    if (-not $funcoes.ContainsKey($_)) { throw "Função '$_' não encontrada no perfil embutido (núcleo)." }
-                    $funcoes[$_] + "`r`n"
-                }) -join "`r`n"
-            $posPowerUps = $conteudoProfile.IndexOf('# --- PSReadLine')
-            if ($posPowerUps -lt 0) { throw 'Bloco de power-ups não encontrado no perfil embutido.' }
-            $powerUps = $conteudoProfile.Substring($posPowerUps)
-
-            $nucleoA = @'
+'@ }
+        'NucleoA' { @'
 ###############################################################################
 #   PERFIL POWERSHELL - SCRIPT SUPREMO (MODO APRIMORADO)                      #
 #   Núcleo enxuto + skills carregadas sob demanda                             #
@@ -4205,8 +4089,8 @@ $Global:LogFile = Join-Path $Global:LogPath "activity-log.txt"
 
 # --- Funções-base (log, admin, erros) ---
 
-'@
-            $nucleoB = @'
+'@ }
+        'NucleoB' { @'
 
 # --- Skills ---
 $__raizPerfil = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $PROFILE }
@@ -4311,7 +4195,165 @@ Reload-Skills
 $Global:ProfileSilentLoad = $false
 Write-Host "Perfil Script Supremo (aprimorado) carregado. Digite 'skills' para listar as skills." -ForegroundColor Green
 
-'@
+'@ }
+    }
+}
+
+function Backup-PerfilPowerShell {
+    <#
+    .SYNOPSIS
+        Copia para a pasta de backup o perfil do usuário, o arquivo próprio do Supremo e a pasta de skills (os que existirem).
+    .DESCRIPTION
+        Só executa a cópia; confirmação (-WhatIf/-Confirm) e modo simulação ficam com quem chama.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$BackupDir,
+        [Parameter(Mandatory = $true)][string]$Destino,
+        [Parameter(Mandatory = $true)][string]$ArquivoSupremo,
+        [Parameter(Mandatory = $true)][string]$PastaSkills,
+        [switch]$CopiarDestino
+    )
+    New-Item -ItemType Directory -Path $BackupDir -Force -ErrorAction Stop | Out-Null
+    if ($CopiarDestino) { Copy-Item -LiteralPath $Destino -Destination (Join-Path $BackupDir (Split-Path -Leaf $Destino)) -Force -ErrorAction Stop }
+    if (Test-Path -LiteralPath $ArquivoSupremo) { Copy-Item -LiteralPath $ArquivoSupremo -Destination (Join-Path $BackupDir 'ScriptSupremo.profile.ps1') -Force -ErrorAction Stop }
+    if (Test-Path -LiteralPath $PastaSkills) { Copy-Item -LiteralPath $PastaSkills -Destination (Join-Path $BackupDir 'Skills') -Recurse -Force -ErrorAction Stop }
+}
+
+function Install-PowerShellProfile {
+    <#
+    .SYNOPSIS
+        Instala/atualiza o perfil PowerShell de produtividade (logs, limpeza,
+        rede, PSReadLine/oh-my-posh/Terminal-Icons/zoxide/PSFzf) no notebook
+        onde este script está rodando.
+    .DESCRIPTION
+        Grava uma cópia "limpa" do perfil pessoal do Regnon
+        (Microsoft.PowerShell_profile.ps1) em $PROFILE.CurrentUserCurrentHost
+        desta máquina. "Limpa" porque tira 3 itens que só existem no
+        computador pessoal dele e não fariam sentido/não funcionariam em
+        outro notebook: a função Projetos (abre um script do Google Drive
+        pessoal), a função Megasync/mega (idem, aponta pra outro script
+        pessoal — e ainda estava duplicada 2x no arquivo original) e o
+        alias Camfix (que virou a função Invoke-CamFix deste mesmo script,
+        na categoria Ferramentas — não precisa mais do alias). O resto é
+        idêntico ao perfil original: funções de log/limpeza/rede, aliases,
+        e o bloco de "power-ups" (PSReadLine, Terminal-Icons, zoxide, PSFzf,
+        oh-my-posh — cada um só ativa se a ferramenta já estiver instalada
+        na máquina, então não quebra nada se faltar alguma).
+
+        NÃO sobrescreve o perfil existente: o perfil do Supremo vai para o
+        arquivo próprio ScriptSupremo.profile.ps1 (UTF-8 com BOM, na mesma
+        pasta do perfil) e ao perfil existente é anexada UMA linha de dot-source
+        protegida por Test-Path, depois de backup em
+        C:\ScriptsLogs\PerfilPowerShell_Backup_<data>\ (a menos que -SemBackup).
+        Se a pasta do perfil tiver Skills\*.skill.ps1 ou o perfil for v2
+        (núcleo + skills), aborta com aviso e não altera nada.
+        Suporta -WhatIf/-Confirm. Depois de instalado, é preciso abrir um
+        novo terminal (ou rodar ". $PROFILE") pra carregar.
+    .PARAMETER Modo
+        Basico (padrão): perfil completo em um arquivo, como antes.
+        Aprimorado: núcleo enxuto + skills (ScriptSupremo\Skills\*.skill.ps1)
+        carregadas sob demanda; liste com o comando Get-Skills (alias skills).
+    .PARAMETER SemBackup
+        Desativa o backup automático antes de alterar arquivos existentes.
+    .EXAMPLE
+        Install-PowerShellProfile
+    #>
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
+    param(
+        [ValidateSet('Basico', 'Aprimorado')]
+        [string]$Modo = 'Basico',
+        [switch]$SemBackup
+    )
+
+    $conteudoProfile = Get-PerfilSupremoTexto -Parte Basico
+
+    $activity = "Instalação do Perfil PowerShell"
+
+    try {
+        $destino = $PROFILE.CurrentUserCurrentHost
+        Grant-WriteProgress -Activity $activity -Status "Preparando..." -PercentComplete 10
+        $pastaDestino = Split-Path -Parent $destino
+        $arquivoSupremo = Join-Path $pastaDestino 'ScriptSupremo.profile.ps1'
+        $pastaSkills = Join-Path $pastaDestino 'ScriptSupremo\Skills'
+        $utf8Bom = New-Object System.Text.UTF8Encoding($true)
+
+        # (a) Perfil v2 (núcleo + Skills\*.skill.ps1) ou pasta Skills do usuário: não mexe em nada.
+        $pastaSkillsUsuario = Join-Path $pastaDestino 'Skills'
+        $temSkillsUsuario = $false
+        if (Test-Path -LiteralPath $pastaSkillsUsuario) {
+            $temSkillsUsuario = (@(Get-ChildItem -LiteralPath $pastaSkillsUsuario -Filter '*.skill.ps1' -File -ErrorAction SilentlyContinue)).Count -gt 0
+        }
+        $ehPerfilV2 = $false
+        if (Test-Path -LiteralPath $destino) {
+            $ehPerfilV2 = [bool](Select-String -LiteralPath $destino -Pattern 'SkillsRoot|SkillsIndex|\.skill\.ps1' -Quiet -ErrorAction SilentlyContinue)
+        }
+        if ($temSkillsUsuario -or $ehPerfilV2) {
+            Write-Log "Perfil v2 (Skills\*.skill.ps1) detectado em '$pastaDestino'. Instalação abortada, nenhuma alteração feita." -Type Warning
+            return
+        }
+
+        if (-not (Test-Path -LiteralPath $pastaDestino)) {
+            if ($PSCmdlet.ShouldProcess($pastaDestino, "criar pasta do profile")) {
+                if (-not (Test-ModoSimulacao)) { New-Item -ItemType Directory -Path $pastaDestino -Force -ErrorAction Stop | Out-Null }
+            }
+        }
+
+        # (c) Monta o conteúdo do arquivo próprio: básico = perfil embutido; aprimorado = núcleo enxuto + skills.
+        $conteudoFinal = $conteudoProfile
+        $skillsGeradas = @{}
+        if ($Modo -eq 'Aprimorado') {
+            $erros = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($conteudoProfile, [ref]$null, [ref]$erros)
+            $funcoes = @{}
+            foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) { $funcoes[$f.Name] = $f.Extent.Text }
+            # Aliases do perfil embutido: nome -> comando
+            $aliasesPerfil = @{}
+            foreach ($m in [regex]::Matches($conteudoProfile, '(?m)^Set-Alias\s+(\S+)\s+(\S+)')) { $aliasesPerfil[$m.Groups[1].Value] = $m.Groups[2].Value }
+
+            $grupos = [ordered]@{
+                limpeza    = @{ Desc = 'Limpeza e otimização do sistema'; Funcs = @('Clear-DeepSystemCleanup', 'Clear-Prefetch', 'Clear-PrintSpooler', 'Clear-TemporaryFiles', 'Clear-WinSxS', 'Clear-WUCache', 'Grant-Cleanup', 'New-ChkDsk', 'Optimize-Volumes', 'Remove-WindowsOld') }
+                rede       = @{ Desc = 'Rede: ARP, DNS e IPv6'; Funcs = @('Clear-ARP', 'Clear-DNS', 'Disable-IPv6', 'Set-DnsGoogleCloudflare') }
+                utilidades = @{ Desc = 'Utilidades gerais (log, explorer, informações do sistema)'; Funcs = @('flushdns', 'Get-Log', 'Restart-Explorer', 'sysinfo') }
+            }
+            foreach ($nomeGrupo in $grupos.Keys) {
+                $g = $grupos[$nomeGrupo]
+                $corpo = New-Object System.Collections.Generic.List[string]
+                $aliasesGrupo = New-Object System.Collections.Generic.List[string]
+                foreach ($fn in $g.Funcs) {
+                    if (-not $funcoes.ContainsKey($fn)) { throw "Função '$fn' não encontrada no perfil embutido (skill $nomeGrupo)." }
+                    # "function global:" garante que a função fique visível depois do dot-source dentro de Import-Skill
+                    $corpo.Add(($funcoes[$fn] -replace '^function\s+', 'function global:'))
+                    $corpo.Add('')
+                }
+                foreach ($a in ($aliasesPerfil.Keys | Sort-Object)) {
+                    if ($g.Funcs -contains $aliasesPerfil[$a]) {
+                        $aliasesGrupo.Add("$a=$($aliasesPerfil[$a])")
+                        $corpo.Add("Set-Alias -Name $a -Value $($aliasesPerfil[$a]) -Scope Global")
+                    }
+                }
+                $cabecalho = @(
+                    "# Skill: $nomeGrupo",
+                    "# Descrição: $($g.Desc)",
+                    "# Comandos: $($g.Funcs -join ', ')",
+                    "# Aliases: $($aliasesGrupo -join ', ')",
+                    '# Gerada pelo Script Supremo (Install-PowerShellProfile -Modo Aprimorado). Carregada sob demanda.',
+                    ''
+                )
+                $skillsGeradas["$nomeGrupo.skill.ps1"] = (($cabecalho + $corpo) -join "`r`n")
+            }
+
+            $nomesNucleo = 'Confirm-User', 'Grant-WriteProgress', 'Protect-Action', 'Require-Admin', 'Test-IsAdmin', 'Update-SystemErrorMessage', 'Write-Log'
+            $textoNucleo = ($nomesNucleo | ForEach-Object {
+                    if (-not $funcoes.ContainsKey($_)) { throw "Função '$_' não encontrada no perfil embutido (núcleo)." }
+                    $funcoes[$_] + "`r`n"
+                }) -join "`r`n"
+            $posPowerUps = $conteudoProfile.IndexOf('# --- PSReadLine')
+            if ($posPowerUps -lt 0) { throw 'Bloco de power-ups não encontrado no perfil embutido.' }
+            $powerUps = $conteudoProfile.Substring($posPowerUps)
+
+            $nucleoA = Get-PerfilSupremoTexto -Parte NucleoA
+            $nucleoB = Get-PerfilSupremoTexto -Parte NucleoB
             $conteudoFinal = $nucleoA + $textoNucleo + $nucleoB + $powerUps
         }
 
@@ -4325,13 +4367,10 @@ Write-Host "Perfil Script Supremo (aprimorado) carregado. Digite 'skills' para l
         if ($haAlgoParaSalvar) {
             if (-not $SemBackup) {
                 $ts = Get-Date -Format 'yyyyMMdd_HHmmss'
-                $backupDir = "C:\ScriptsLogs\PerfilPowerShell_Backup_$ts"
+                $backupDir = Join-Path (Get-SupremoPastaLogs) "PerfilPowerShell_Backup_$ts"
                 if ($PSCmdlet.ShouldProcess($pastaDestino, "fazer backup antes de alterar")) {
                     if (-not (Test-ModoSimulacao)) {
-                        New-Item -ItemType Directory -Path $backupDir -Force -ErrorAction Stop | Out-Null
-                        if ($vaiAlterarDestino) { Copy-Item -LiteralPath $destino -Destination (Join-Path $backupDir (Split-Path -Leaf $destino)) -Force -ErrorAction Stop }
-                        if (Test-Path -LiteralPath $arquivoSupremo) { Copy-Item -LiteralPath $arquivoSupremo -Destination (Join-Path $backupDir 'ScriptSupremo.profile.ps1') -Force -ErrorAction Stop }
-                        if (Test-Path -LiteralPath $pastaSkills) { Copy-Item -LiteralPath $pastaSkills -Destination (Join-Path $backupDir 'Skills') -Recurse -Force -ErrorAction Stop }
+                        Backup-PerfilPowerShell -BackupDir $backupDir -Destino $destino -ArquivoSupremo $arquivoSupremo -PastaSkills $pastaSkills -CopiarDestino:$vaiAlterarDestino
                         Write-Log "Backup salvo em '$backupDir'." -Type Info
                     } else {
                         Write-Log "Modo WhatIf: backup seria salvo em '$backupDir'." -Type Debug
