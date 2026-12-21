@@ -133,9 +133,7 @@ function Get-GuiPrefs {
         $p = Get-GuiPrefsPath
         if (Test-Path -LiteralPath $p) {
             $j = Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json
-            foreach ($k in 'Tema','Fonte','ConfirmarDestrutivas','AutoScrollLog','OcultarDestrutivas',
-                           'CategoriasOcultas','Presets','JanelaLargura','JanelaAltura','JanelaX','JanelaY',
-                           'JanelaMaximizada','UltimaCategoria','UltimaAcao') {
+            foreach ($k in $padrao.PSObject.Properties.Name) {
                 if ($null -ne $j.$k) { $padrao.$k = $j.$k }
             }
         }
@@ -197,9 +195,12 @@ function Get-GuiRotinaPorFunc {
 # [ERRO], [CRÍTICO], [AVISO], [SUCESSO]) e também as tags em inglês usadas pela própria GUI.
 function ConvertTo-GuiNivelLog {
     param([string]$Linha)
-    if ($Linha -match '\[(Critical|Error|ERRO|CRÍTICO)\]')  { return 'erro' }
-    if ($Linha -match '\[(Warning|AVISO)\]')                { return 'aviso' }
-    if ($Linha -match '\[(Success|SUCESSO)\]')              { return 'sucesso' }
+    # Tags vêm da tabela do principal (Type em inglês + tag em português), por nível da GUI.
+    $niveis = Get-SupremoNiveisLog
+    foreach ($par in @(@('erro', 'Critical', 'Error'), @('aviso', 'Warning'), @('sucesso', 'Success'))) {
+        $tags = foreach ($n in $niveis) { if ($n.Type -in $par[1..($par.Count - 1)]) { $n.Type; $n.Tag } }
+        if ($Linha -match ('\[(' + ($tags -join '|') + ')\]')) { return $par[0] }
+    }
     return 'info'
 }
 
@@ -1096,8 +1097,6 @@ function ConvertTo-GuiResumoExec {
     return ($l -join "`r`n")
 }
 
-# Nível de log para o filtro: 'erro', 'aviso', 'info' ou 'sucesso' (já vem de ConvertTo-GuiNivelLog).
-
 # ----------------------------------------------------------------------------
 # Janela de preferências (modal). Devolve $true se salvou.
 # ----------------------------------------------------------------------------
@@ -1202,18 +1201,28 @@ function Show-GuiPreferences {
 #   Show-CheckboxPicker    -> Show-GuiCheckboxPicker (janela de checkbox única, com tema)
 # Read-SenhaConfirmada (MaintenanceColegio) usa Read-Host -AsSecureString, então já é coberta.
 # ----------------------------------------------------------------------------
-function New-GuiWorkerRunspace {
+function New-GuiSessionState {
+    # -Substituicoes: nome da função no runspace -> função local cuja definição a substitui.
+    # -Globais: variáveis globais copiadas (as que não existirem são ignoradas).
+    param([System.Collections.IDictionary]$Substituicoes = @{}, [string[]]$Globais = @())
     $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
-    $substituidas = @('Read-Host','Show-CheckboxPicker')
+    $substituidas = @($Substituicoes.Keys)
     Get-ChildItem Function:\ | Where-Object { $_.Name -match '-' -and $_.Name -notin $substituidas } | ForEach-Object {
         try { $iss.Commands.Add((New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry($_.Name, $_.Definition))) } catch { }
     }
-    $iss.Commands.Add((New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry('Read-Host', (Get-Item Function:\Read-GuiHost).Definition)))
-    $iss.Commands.Add((New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry('Show-CheckboxPicker', (Get-Item Function:\Show-GuiCheckboxPicker).Definition)))
-    foreach ($vn in 'ScriptConfig','IsWindows11','defaultColors','GuiTemas','GuiEstilosXaml','GuiTokensV2') {
+    foreach ($nome in $Substituicoes.Keys) {
+        $iss.Commands.Add((New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry($nome, (Get-Item "Function:\$($Substituicoes[$nome])").Definition)))
+    }
+    foreach ($vn in $Globais) {
         $v = Get-Variable -Name $vn -Scope Global -ErrorAction SilentlyContinue
         if ($v) { $iss.Variables.Add((New-Object System.Management.Automation.Runspaces.SessionStateVariableEntry($vn, $v.Value, ''))) }
     }
+    return $iss
+}
+
+function New-GuiWorkerRunspace {
+    $iss = New-GuiSessionState -Substituicoes ([ordered]@{ 'Read-Host' = 'Read-GuiHost'; 'Show-CheckboxPicker' = 'Show-GuiCheckboxPicker' }) `
+                               -Globais 'ScriptConfig','IsWindows11','defaultColors','GuiTemas','GuiEstilosXaml','GuiTokensV2'
     $rs = [runspacefactory]::CreateRunspace($iss)
     $rs.ApartmentState = 'STA'
     $rs.ThreadOptions  = 'ReuseThread'
@@ -1341,9 +1350,7 @@ function Invoke-MaintenanceGuiWindow {
 
     $tema = Set-GuiAppearance -Window $window -Prefs $prefs
 
-    $versaoTxt = if ($global:ScriptConfig -and $global:ScriptConfig.Versao) { " v$($global:ScriptConfig.Versao)" }
-                 elseif ($global:ScriptConfig -and $global:ScriptConfig.Version) { " v$($global:ScriptConfig.Version)" }
-                 else { '' }
+    $versaoTxt = if ($global:ScriptConfig -and $global:ScriptConfig.Version) { " v$($global:ScriptConfig.Version)" } else { '' }
     $window.Title = "Script Supremo de Manutenção$versaoTxt | Colégio Mundo do Saber"
     try {
         $iconPath = Get-GuiAppIconPath -AccentHex $global:GuiTokensV2.Claro.Accent
@@ -1381,7 +1388,7 @@ function Invoke-MaintenanceGuiWindow {
         Worker=$null; PS=$null; Handle=$null; Cronometro=$null; StatusBase=''
         LogPath=(Join-Path 'C:\ScriptsLogs' "$env:COMPUTERNAME-ScriptLog.log"); LogPos=0; Pendente=''
         Linhas=(New-Object System.Collections.Generic.List[object]); RunInicio=0; FiltroNivel='todos'
-        Selecao=$null; Acao=$null; Simular=$false; ParamControls=@{}; TemaAtual=$tema; Prefs=$prefs
+        Selecao=$null; Acao=$null; ParamControls=@{}; TemaAtual=$tema; Prefs=$prefs
         # Fila de execução (ações marcadas, em sequência) e contadores do resultado geral
         Fila=(New-Object System.Collections.Generic.List[object]); FilaIdx=0; FilaSimular=$false
         FilaTotal=0; FilaOk=0; FilaErros=0; FilaAvisos=0; CronometroFila=$null
@@ -1880,7 +1887,6 @@ function Invoke-MaintenanceGuiWindow {
         $st.Fila = $fila
         $st.FilaIdx = 0
         $st.FilaSimular = $simular
-        $st.Simular = $simular
         $st.FilaTotal = $fila.Count
         $st.FilaOk = 0; $st.FilaErros = 0; $st.FilaAvisos = 0
         $st.CronometroFila = [System.Diagnostics.Stopwatch]::StartNew()
@@ -2115,7 +2121,7 @@ function Invoke-MaintenanceGuiWindow {
             $niveis = @($seg | ForEach-Object { $_.Nivel })
             $resultado = Get-GuiResultadoExec -Niveis $niveis -FalhaTecnica $falha -CodigoSaida $codigoSaida
             $rotina = Get-GuiRotinaPorFunc -Func $st.Acao.Func
-            if (-not $st.Simular -and $rotina) {
+            if (-not $st.FilaSimular -and $rotina) {
                 Set-GuiRotinaStatus -Rotina $rotina -Resultado $resultado -Acao $st.Acao.Titulo
                 & $renderCards
             }
@@ -2130,7 +2136,6 @@ function Invoke-MaintenanceGuiWindow {
             & $anexarLog ("<<< $($st.Acao.Titulo): " + $(if ($resultado -eq 'erro') { 'falhou' } elseif ($resultado -eq 'aviso') { 'concluído com avisos' } else { 'concluído' }) + $tempoTxt) 'info'
 
             # Próxima ação da fila (ou encerra)
-            $st.PS = $null; $st.Handle = $null
             $st.FilaIdx = [int]$st.FilaIdx + 1
             & $iniciarProximo
         }
@@ -2192,14 +2197,7 @@ function Show-MaintenanceGui {
         Write-Log "Caminho do Gui.ps1 não encontrado para o modo STA. Abortando GUI." -Type Error
         return
     }
-    $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault2()
-    Get-ChildItem Function:\ | Where-Object { $_.Name -match '-' } | ForEach-Object {
-        try { $iss.Commands.Add((New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry($_.Name, $_.Definition))) } catch { }
-    }
-    foreach ($vn in 'ScriptConfig','IsWindows11','defaultColors') {
-        $v = Get-Variable -Name $vn -Scope Global -ErrorAction SilentlyContinue
-        if ($v) { $iss.Variables.Add((New-Object System.Management.Automation.Runspaces.SessionStateVariableEntry($vn, $v.Value, ''))) }
-    }
+    $iss = New-GuiSessionState -Globais 'ScriptConfig','IsWindows11','defaultColors'
     $rs = [runspacefactory]::CreateRunspace($iss)
     $rs.ApartmentState = 'STA'
     $rs.ThreadOptions  = 'ReuseThread'
