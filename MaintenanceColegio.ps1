@@ -7841,83 +7841,35 @@ Write-Log "`nOpção inválida! Pressione qualquer tecla para continuar." -Type 
 }
 
 function Show-AdvancedSettingsMenu {
-    do {
-        Clear-Host
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " MENU: CONFIGURAÇÕES AVANÇADAS" -ForegroundColor Cyan
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " A) Ajustar Tema para Desempenho"
-        Write-Host " B) Aplicar Configurações de GPO e Registro"
-        Write-Host " C) Desativar UAC"
-        Write-Host " D) Habilitar Fim de Tarefa na Barra de Tarefas"
-        Write-Host " E) Habilitar Histórico da Área de Transferência"
-        Write-Host " F) Habilitar Menu de Contexto Clássico"
-        Write-Host " G) Aplicar Plano de Energia Alto Desempenho"
-        Write-Host " H) Habilitar Reforço de Segurança do Windows"
-        Write-Host " I) Habilitar Segundos na Barra de Tarefas"
-        Write-Host " J) Habilitar SMBv1 (se necessário para redes antigas)"
-        Write-Host " K) Habilitar Sudo (se disponível e desejado)"
-        Write-Host " M) Otimizações Gerais de Sistema"
-        Write-Host " N) Otimizar Desempenho do Explorer"
-        Write-Host " O) Otimizar Volumes (Desfragmentar/ReTrim)"
-        Write-Host " P) Personalização e Novos Recursos (submenu)"
-        Write-Host " Q) Renomear Notebook"
-        Write-Host " Z) Rotina Completa (Executa todas as opções acima)" -ForegroundColor Green
-        Write-Host " X) Voltar ao menu anterior" -ForegroundColor Red
-        Write-Host "=============================================" -ForegroundColor Cyan
-
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Set-PerformanceTheme; Show-SuccessMessage }
-            'B' { Grant-GPORegistrySettings; Show-SuccessMessage }
-            'C' { Disable-UAC; Show-SuccessMessage }
-            'D' { Enable-TaskbarEndTask; Show-SuccessMessage }
-            'E' { Enable-ClipboardHistory; Show-SuccessMessage }
-            'F' { Enable-ClassicContextMenu; Show-SuccessMessage }
-            'G' { Set-OptimizedPowerPlan; Show-SuccessMessage }
-            'H' { Enable-WindowsHardening; Show-SuccessMessage }
-            'I' { Enable-TaskbarSeconds; Show-SuccessMessage }
-            'J' { Enable-SMBv1; Show-SuccessMessage }
-            'K' { Enable-Sudo; Show-SuccessMessage }
-            'M' { Grant-SystemOptimizations; Show-SuccessMessage }
-            'N' { Optimize-ExplorerPerformance; Show-SuccessMessage }
-            'O' { Optimize-Volumes; Show-SuccessMessage }
-            'P' { Show-PersonalizationTweaksMenu } # NOVO: submenu de personalização (antes só acessível via menu órfão)
-            'Q' { Rename-Notebook; Show-SuccessMessage }
-            'Z' { Invoke-Tweaks; Show-SuccessMessage } # Chama o orquestrador de tweaks
-            'X' { return }
-            default {
-                Write-Host 'Opção inválida. Pressione qualquer tecla para continuar...' -ForegroundColor Yellow
-                $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
-            }
-        }
-    } while ($true)
+    Show-MenuSupremo -Titulo 'MENU: CONFIGURAÇÕES AVANÇADAS' -Itens @(
+        @{ Tecla = 'A'; Rotulo = 'Ajustar Tema para Desempenho'; Acao = { Set-PerformanceTheme } }
+        @{ Tecla = 'B'; Rotulo = 'Aplicar Configurações de GPO e Registro'; Acao = { Grant-GPORegistrySettings } }
+        @{ Tecla = 'C'; Rotulo = 'Desativar UAC'; Acao = { Disable-UAC } }
+        @{ Tecla = 'D'; Rotulo = 'Habilitar Fim de Tarefa na Barra de Tarefas'; Acao = { Enable-TaskbarEndTask } }
+        @{ Tecla = 'E'; Rotulo = 'Habilitar Histórico da Área de Transferência'; Acao = { Enable-ClipboardHistory } }
+        @{ Tecla = 'F'; Rotulo = 'Habilitar Menu de Contexto Clássico'; Acao = { Enable-ClassicContextMenu } }
+        @{ Tecla = 'G'; Rotulo = 'Aplicar Plano de Energia Alto Desempenho'; Acao = { Set-OptimizedPowerPlan } }
+        @{ Tecla = 'H'; Rotulo = 'Habilitar Reforço de Segurança do Windows'; Acao = { Enable-WindowsHardening } }
+        @{ Tecla = 'I'; Rotulo = 'Habilitar Segundos na Barra de Tarefas'; Acao = { Enable-TaskbarSeconds } }
+        @{ Tecla = 'J'; Rotulo = 'Habilitar SMBv1 (se necessário para redes antigas)'; Acao = { Enable-SMBv1 } }
+        @{ Tecla = 'K'; Rotulo = 'Habilitar Sudo (se disponível e desejado)'; Acao = { Enable-Sudo } }
+        @{ Tecla = 'M'; Rotulo = 'Otimizações Gerais de Sistema'; Acao = { Grant-SystemOptimizations } }
+        @{ Tecla = 'N'; Rotulo = 'Otimizar Desempenho do Explorer'; Acao = { Optimize-ExplorerPerformance } }
+        @{ Tecla = 'O'; Rotulo = 'Otimizar Volumes (Desfragmentar/ReTrim)'; Acao = { Optimize-Volumes } }
+        @{ Tecla = 'P'; Rotulo = 'Personalização e Novos Recursos (submenu)'; Acao = { Show-PersonalizationTweaksMenu }; Sucesso = $false }
+        @{ Tecla = 'Q'; Rotulo = 'Renomear Notebook'; Acao = { Rename-Notebook } }
+        @{ Tecla = 'Z'; Rotulo = 'Rotina Completa (Executa todas as opções acima)'; Cor = 'Green'; Acao = { Invoke-Tweaks } }
+        @{ Tecla = 'X'; Rotulo = 'Voltar ao menu anterior'; Cor = 'Red' }
+    )
 }
 
 function Show-AppsMenu {
-    do {
-        Clear-Host
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " MENU: INSTALAÇÃO E FERRAMENTAS" -ForegroundColor Cyan
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " A) Atualizar Windows e Drivers (PSWindowsUpdate + winget)"
-        Write-Host " B) Desinstalar Aplicativos UWP (Microsoft Store)"
-        Write-Host " C) Gerenciar Programas e Recursos (Abrir)"
-        Write-Host " D) Instalar Aplicativos (escolher da lista)"
-        Write-Host " E) Instalar/Atualizar PowerShell"
-        Write-Host " F) Reparar Print/Ferramenta de Captura + Instalar Lightshot"
-        Write-Host " Z) Rotina Completa (Executa todas as opções relacionadas)" -ForegroundColor Green
-        Write-Host " X) Voltar ao menu anterior" -ForegroundColor Red
-        Write-Host "=============================================" -ForegroundColor Cyan
-
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Update-WindowsAndDrivers; Show-SuccessMessage }   # NOVO: função órfã, agora acessível
-            'B' { Start-Process "ms-settings:appsfeatures"; Show-SuccessMessage } # Abre "Aplicativos e Recursos" (UWP)
-            'C' { Start-Process "appwiz.cpl"; Show-SuccessMessage } # Abre "Programas e Recursos"
-            'D' {
-                # NOVO: abre o seletor com checkbox (Show-AppInstallPicker) em vez de instalar
-                # a lista inteira direto -- deixa escolher quais apps instalar antes de rodar.
+    Show-MenuSupremo -Titulo 'MENU: INSTALAÇÃO E FERRAMENTAS' -Itens @(
+        @{ Tecla = 'A'; Rotulo = 'Atualizar Windows e Drivers (PSWindowsUpdate + winget)'; Acao = { Update-WindowsAndDrivers } }
+        @{ Tecla = 'B'; Rotulo = 'Desinstalar Aplicativos UWP (Microsoft Store)'; Acao = { Start-Process "ms-settings:appsfeatures" } }
+        @{ Tecla = 'C'; Rotulo = 'Gerenciar Programas e Recursos (Abrir)'; Acao = { Start-Process "appwiz.cpl" } }
+        @{ Tecla = 'D'; Rotulo = 'Instalar Aplicativos (escolher da lista)'; Sucesso = $false; Acao = {
+                # Seletor com checkbox: deixa escolher quais apps instalar antes de rodar.
                 $appsEscolhidos = Show-AppInstallPicker
                 if ($null -eq $appsEscolhidos -or $appsEscolhidos.Count -eq 0) {
                     Write-Host 'Nenhum aplicativo selecionado. Instalação cancelada.' -ForegroundColor Yellow
@@ -7926,47 +7878,23 @@ function Show-AppsMenu {
                     Install-Applications -Apps $appsEscolhidos
                     Show-SuccessMessage
                 }
-            }
-            'E' { Update-PowerShell; Show-SuccessMessage }          # NOVO: função órfã, agora acessível
-            'F' { Invoke-ScreenshotToolFix; Show-SuccessMessage }
-            'Z' { Invoke-AppsAndTools; Show-SuccessMessage } # Chama o orquestrador
-            'X' { return }
-            default {
-                Write-Host 'Opção inválida. Pressione qualquer tecla para continuar...' -ForegroundColor Yellow
-                $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
-            }
-        }
-    } while ($true)
+            } }
+        @{ Tecla = 'E'; Rotulo = 'Instalar/Atualizar PowerShell'; Acao = { Update-PowerShell } }
+        @{ Tecla = 'F'; Rotulo = 'Reparar Print/Ferramenta de Captura + Instalar Lightshot'; Acao = { Invoke-ScreenshotToolFix } }
+        @{ Tecla = 'Z'; Rotulo = 'Rotina Completa (Executa todas as opções relacionadas)'; Cor = 'Green'; Acao = { Invoke-AppsAndTools } }
+        @{ Tecla = 'X'; Rotulo = 'Voltar ao menu anterior'; Cor = 'Red' }
+    )
 }
 
 function Show-DiagnosticsMenu {
-    do {
-        Clear-Host
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " MENU: DIAGNÓSTICOS" -ForegroundColor Cyan
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " A) Executar Todos os Diagnósticos Avançados"
-        Write-Host " B) Mostrar Informações do Sistema"
-        Write-Host " C) Mostrar Uso de Disco"
-        Write-Host " D) Testar Memória"
-        Write-Host " Z) Rotina Completa (Executa todas as opções relacionadas)" -ForegroundColor Green
-        Write-Host " X) Voltar ao menu anterior" -ForegroundColor Red
-        Write-Host "=============================================" -ForegroundColor Cyan
-
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Invoke-All-DiagnosticsAdvanced; Show-SuccessMessage }
-            'B' { Show-SystemInfo; Show-SuccessMessage }
-            'C' { Show-DiskUsage; Show-SuccessMessage }
-            'D' { Test-Memory; Show-SuccessMessage }
-            'Z' { Invoke-Diagnose; Show-SuccessMessage } # Chama o orquestrador de Diagnósticos
-            'X' { return }
-            default {
-                Write-Host 'Opção inválida. Pressione qualquer tecla para continuar...' -ForegroundColor Yellow
-                $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
-            }
-        }
-    } while ($true)
+    Show-MenuSupremo -Titulo 'MENU: DIAGNÓSTICOS' -Itens @(
+        @{ Tecla = 'A'; Rotulo = 'Executar Todos os Diagnósticos Avançados'; Acao = { Invoke-All-DiagnosticsAdvanced } }
+        @{ Tecla = 'B'; Rotulo = 'Mostrar Informações do Sistema'; Acao = { Show-SystemInfo } }
+        @{ Tecla = 'C'; Rotulo = 'Mostrar Uso de Disco'; Acao = { Show-DiskUsage } }
+        @{ Tecla = 'D'; Rotulo = 'Testar Memória'; Acao = { Test-Memory } }
+        @{ Tecla = 'Z'; Rotulo = 'Rotina Completa (Executa todas as opções relacionadas)'; Cor = 'Green'; Acao = { Invoke-Diagnose } }
+        @{ Tecla = 'X'; Rotulo = 'Voltar ao menu anterior'; Cor = 'Red' }
+    )
 }
 
 function Initialize-AcessoRemoto {
@@ -8142,115 +8070,53 @@ function Initialize-AcessoRemoto {
 }
 
 function Show-NetworkMenu {
-    do {
-        Clear-Host
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " MENU: REDE E OUTROS" -ForegroundColor Cyan
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " A) Adicionar Rede Wi-Fi"
-        Write-Host " B) Configurar DNS Google/Cloudflare"
-        Write-Host " C) Desativar IPv6"
-        Write-Host " D) Executar Todos os Ajustes de Rede Avançados"
-        Write-Host " E) Instalar Impressoras de Rede"
-        Write-Host " F) Limpar Cache ARP"
-        Write-Host " G) Limpar Cache DNS"
-        Write-Host " H) Limpar Spooler de Impressão"
-        Write-Host " I) Mostrar Informações de Rede"
-        Write-Host " J) Testar Velocidade da Internet"
-        Write-Host " K) Resetar Google Drive Desktop (destrutivo)" -ForegroundColor Yellow
-        Write-Host " L) Preparar Acesso Remoto e TrustedHosts"
-        Write-Host " Z) Rotina Completa (Executa todas as opções relacionadas)" -ForegroundColor Green
-        Write-Host " X) Voltar ao menu anterior" -ForegroundColor Red
-        Write-Host "=============================================" -ForegroundColor Cyan
-
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Add-WiFiNetwork; Show-SuccessMessage }
-            'B' { Set-DnsGoogleCloudflare; Show-SuccessMessage }
-            'C' { Disable-IPv6; Show-SuccessMessage }
-            'D' { Invoke-All-NetworkAdvanced; Show-SuccessMessage }
-            'E' { Install-NetworkPrinters; Show-SuccessMessage }
-            'F' { Clear-ARP; Show-SuccessMessage }
-            'G' { Clear-DNS; Show-SuccessMessage }
-            'H' { Clear-PrintSpooler; Show-SuccessMessage }
-            'I' { Show-NetworkInfo; Show-SuccessMessage }
-            'J' { Test-InternetSpeed; Show-SuccessMessage }
-            'K' { Reset-GoogleDriveDesktop; Show-SuccessMessage }
-            'L' { Initialize-AcessoRemoto; Show-SuccessMessage }
-            'Z' { Invoke-NetworkUtilities; Show-SuccessMessage } # Chama o orquestrador de Redes
-            'X' { return }
-            default {
-                Write-Host 'Opção inválida. Pressione qualquer tecla para continuar...' -ForegroundColor Yellow
-                $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
-            }
-        }
-    } while ($true)
+    Show-MenuSupremo -Titulo 'MENU: REDE E OUTROS' -Itens @(
+        @{ Tecla = 'A'; Rotulo = 'Adicionar Rede Wi-Fi'; Acao = { Add-WiFiNetwork } }
+        @{ Tecla = 'B'; Rotulo = 'Configurar DNS Google/Cloudflare'; Acao = { Set-DnsGoogleCloudflare } }
+        @{ Tecla = 'C'; Rotulo = 'Desativar IPv6'; Acao = { Disable-IPv6 } }
+        @{ Tecla = 'D'; Rotulo = 'Executar Todos os Ajustes de Rede Avançados'; Acao = { Invoke-All-NetworkAdvanced } }
+        @{ Tecla = 'E'; Rotulo = 'Instalar Impressoras de Rede'; Acao = { Install-NetworkPrinters } }
+        @{ Tecla = 'F'; Rotulo = 'Limpar Cache ARP'; Acao = { Clear-ARP } }
+        @{ Tecla = 'G'; Rotulo = 'Limpar Cache DNS'; Acao = { Clear-DNS } }
+        @{ Tecla = 'H'; Rotulo = 'Limpar Spooler de Impressão'; Acao = { Clear-PrintSpooler } }
+        @{ Tecla = 'I'; Rotulo = 'Mostrar Informações de Rede'; Acao = { Show-NetworkInfo } }
+        @{ Tecla = 'J'; Rotulo = 'Testar Velocidade da Internet'; Acao = { Test-InternetSpeed } }
+        @{ Tecla = 'K'; Rotulo = 'Resetar Google Drive Desktop (destrutivo)'; Cor = 'Yellow'; Acao = { Reset-GoogleDriveDesktop } }
+        @{ Tecla = 'L'; Rotulo = 'Preparar Acesso Remoto e TrustedHosts'; Acao = { Initialize-AcessoRemoto } }
+        @{ Tecla = 'Z'; Rotulo = 'Rotina Completa (Executa todas as opções relacionadas)'; Cor = 'Green'; Acao = { Invoke-NetworkUtilities } }
+        @{ Tecla = 'X'; Rotulo = 'Voltar ao menu anterior'; Cor = 'Red' }
+    )
 }
 
 function Show-ExternalScriptsMenu {
-    do {
-        Clear-Host
-		Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host "`n[SCRIPTS EXTERNOS]" -ForegroundColor Cyan
-		Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " A) Atualizar Script Supremo pela URL"
-        Write-Host " B) Executar Chris Titus Toolbox"
-        Write-Host " C) Rodar Ativador get.activated.win"
-        Write-Host " X) Voltar" -ForegroundColor Red
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Update-ScriptFromCloud }
-            'B' { Invoke-ChrisTitusToolbox }
-            'C' { Invoke-WindowsActivator }
-            'X' { return }
-        }
-        Show-SuccessMessage
-    } while ($true)
+    Show-MenuSupremo -Titulo 'SCRIPTS EXTERNOS' -Estilo Colchete -Itens @(
+        @{ Tecla = 'A'; Rotulo = 'Atualizar Script Supremo pela URL'; Acao = { Update-ScriptFromCloud } }
+        @{ Tecla = 'B'; Rotulo = 'Executar Chris Titus Toolbox'; Acao = { Invoke-ChrisTitusToolbox } }
+        @{ Tecla = 'C'; Rotulo = 'Rodar Ativador get.activated.win'; Acao = { Invoke-WindowsActivator } }
+        @{ Tecla = 'X'; Rotulo = 'Voltar'; Cor = 'Red' }
+    )
 }
 
 function Show-RestoreMenu {
-    do {
-        Clear-Host
-		Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host "`n[RESTAURAR / BACKUP]" -ForegroundColor Cyan
-		Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " A) Backup do Registro"
-        Write-Host " B) Criar ponto de restauração"
-        Write-Host " C) Desfazer Reforço de Privacidade Agressivo"
-        Write-Host " D) Reabilitar notificações Action Center"
-        Write-Host " E) Reinstalar Apps essenciais"
-        Write-Host " F) Reinstalar OneDrive"
-        Write-Host " G) Restaurar configurações visuais"
-        Write-Host " H) Restaurar IPv6"
-        Write-Host " I) Restaurar macros Office"
-        Write-Host " J) Restaurar menu de contexto clássico"
-        Write-Host " K) Restaurar Registro (pasta)"
-        Write-Host " L) Restaurar Registro a partir de Backup (pasta)"
-        Write-Host " M) Restaurar TODOS os Padrões do Sistema (reverte tweaks)"
-        Write-Host " N) Restaurar UAC padrão"
-        Write-Host " Z) Desfazer Tudo (Rotina completa de Restauração)" -ForegroundColor Green
-        Write-Host " X) Voltar" -ForegroundColor Red
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Backup-Registry }
-            'B' { New-SystemRestorePoint }
-            'C' { Undo-PrivacyHardening }          # NOVO: função órfã, agora acessível
-            'D' { Grant-ActionCenter-Notifications }
-            'E' { Restore-BloatwareSafe }
-            'F' { Restore-OneDrive }
-            'G' { Restore-VisualPerformanceDefault }
-            'H' { Restore-DefaultIPv6 }
-            'I' { Restore-OfficeMacros }
-            'J' { Enable-ClassicContextMenu }
-            'K' { Restore-Registry }
-            'L' { Restore-Registry-FromBackup }   # NOVO: função órfã, agora acessível
-            'M' { Restore-SystemDefaults }         # NOVO: função órfã, agora acessível
-            'N' { Restore-DefaultUAC }
-            'Z' { Invoke-Undo }                    # Preserva o comportamento antigo do "G) Restaurações" do menu principal
-            'X' { return }
-        }
-        Show-SuccessMessage
-    } while ($true)
+    Show-MenuSupremo -Titulo 'RESTAURAR / BACKUP' -Estilo Colchete -Itens @(
+        @{ Tecla = 'A'; Rotulo = 'Backup do Registro'; Acao = { Backup-Registry } }
+        @{ Tecla = 'B'; Rotulo = 'Criar ponto de restauração'; Acao = { New-SystemRestorePoint } }
+        @{ Tecla = 'C'; Rotulo = 'Desfazer Reforço de Privacidade Agressivo'; Acao = { Undo-PrivacyHardening } }
+        @{ Tecla = 'D'; Rotulo = 'Reabilitar notificações Action Center'; Acao = { Grant-ActionCenter-Notifications } }
+        @{ Tecla = 'E'; Rotulo = 'Reinstalar Apps essenciais'; Acao = { Restore-BloatwareSafe } }
+        @{ Tecla = 'F'; Rotulo = 'Reinstalar OneDrive'; Acao = { Restore-OneDrive } }
+        @{ Tecla = 'G'; Rotulo = 'Restaurar configurações visuais'; Acao = { Restore-VisualPerformanceDefault } }
+        @{ Tecla = 'H'; Rotulo = 'Restaurar IPv6'; Acao = { Restore-DefaultIPv6 } }
+        @{ Tecla = 'I'; Rotulo = 'Restaurar macros Office'; Acao = { Restore-OfficeMacros } }
+        @{ Tecla = 'J'; Rotulo = 'Restaurar menu de contexto clássico'; Acao = { Enable-ClassicContextMenu } }
+        @{ Tecla = 'K'; Rotulo = 'Restaurar Registro (pasta)'; Acao = { Restore-Registry } }
+        @{ Tecla = 'L'; Rotulo = 'Restaurar Registro a partir de Backup (pasta)'; Acao = { Restore-Registry-FromBackup } }
+        @{ Tecla = 'M'; Rotulo = 'Restaurar TODOS os Padrões do Sistema (reverte tweaks)'; Acao = { Restore-SystemDefaults } }
+        @{ Tecla = 'N'; Rotulo = 'Restaurar UAC padrão'; Acao = { Restore-DefaultUAC } }
+        # Preserva o comportamento antigo do "Restaurações" do menu principal (antes chamava Invoke-Undo direto).
+        @{ Tecla = 'Z'; Rotulo = 'Desfazer Tudo (Rotina completa de Restauração)'; Cor = 'Green'; Acao = { Invoke-Undo } }
+        @{ Tecla = 'X'; Rotulo = 'Voltar'; Cor = 'Red' }
+    )
 }
 
 function Show-UtilitiesMenu {
@@ -8416,121 +8282,53 @@ Write-Log "`nOpção inválida! Pressione qualquer tecla para continuar." -Type 
 }
 
 function Show-CleanupMenu {
-    do {
-        Clear-Host
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " MENU: LIMPEZA E OTIMIZAÇÃO" -ForegroundColor Cyan
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " A) Agendar ChkDsk no Reboot"
-        Write-Host " B) Backup do Registro"
-        Write-Host " C) Desativar Cortana e Pesquisa"
-        Write-Host " D) Desativar SMBv1"
-        Write-Host " E) Iniciar Verificação DISM"
-        Write-Host " F) Iniciar Verificação SFC"
-        Write-Host " G) Limpar Arquivos e Pastas Vazias (Temp)"
-        Write-Host " H) Limpar Arquivos Temporários"
-        Write-Host " I) Limpar Cache do Windows Update"
-        Write-Host " J) Limpar Prefetch"
-        Write-Host " K) Limpar WinSxS (Limpeza de Componentes)"
-        Write-Host " L) Limpeza Profunda do Sistema"
-        Write-Host " M) Remover Arquivos Duplicados (move p/ revisão por padrão, com backup)"
-        Write-Host " N) Remover Pasta Windows.old"
-        Write-Host " Z) Rotina Completa (Executa todas as opções relacionadas)" -ForegroundColor Green
-        Write-Host " X) Voltar ao menu anterior" -ForegroundColor Red
-        Write-Host "=============================================" -ForegroundColor Cyan
-
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { New-ChkDsk; Show-SuccessMessage }
-            'B' { Backup-Registry; Show-SuccessMessage }
-            'C' { Disable-Cortana-AndSearch; Show-SuccessMessage }
-            'D' { Disable-SMBv1; Show-SuccessMessage }
-            'E' { Invoke-DISM-Scan; Show-SuccessMessage }
-            'F' { Invoke-SFC-Scan; Show-SuccessMessage }
-            'G' { Clear-EmptyFilesAndFolders; Show-SuccessMessage }   # NOVO: deleta arquivos 0 byte e pastas vazias (só em %TEMP%/Windows\Temp)
-            'H' { Clear-TemporaryFiles; Show-SuccessMessage }
-            'I' { Clear-WUCache; Show-SuccessMessage }
-            'J' { Clear-Prefetch; Show-SuccessMessage }
-            'K' { Clear-WinSxS; Show-SuccessMessage }
-            'L' { Clear-DeepSystemCleanup; Show-SuccessMessage }
-            'M' { Remove-DuplicateFiles; Show-SuccessMessage }        # NOVO: fora da Rotina Completa (Z) de propósito — requer revisão humana
-            'N' { Remove-WindowsOld; Show-SuccessMessage }            # NOVO: função órfã, agora acessível
-            'Z' { Invoke-Cleanup; Show-SuccessMessage } # Chama o orquestrador de Limpeza
-            'X' { return }
-            default {
-                Write-Host 'Opção inválida. Pressione qualquer tecla para continuar...' -ForegroundColor Yellow
-                $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
-            }
-        }
-    } while ($true)
+    Show-MenuSupremo -Titulo 'MENU: LIMPEZA E OTIMIZAÇÃO' -Itens @(
+        @{ Tecla = 'A'; Rotulo = 'Agendar ChkDsk no Reboot'; Acao = { New-ChkDsk } }
+        @{ Tecla = 'B'; Rotulo = 'Backup do Registro'; Acao = { Backup-Registry } }
+        @{ Tecla = 'C'; Rotulo = 'Desativar Cortana e Pesquisa'; Acao = { Disable-Cortana-AndSearch } }
+        @{ Tecla = 'D'; Rotulo = 'Desativar SMBv1'; Acao = { Disable-SMBv1 } }
+        @{ Tecla = 'E'; Rotulo = 'Iniciar Verificação DISM'; Acao = { Invoke-DISM-Scan } }
+        @{ Tecla = 'F'; Rotulo = 'Iniciar Verificação SFC'; Acao = { Invoke-SFC-Scan } }
+        # Deleta arquivos de 0 byte e pastas vazias (só em %TEMP%/Windows\Temp).
+        @{ Tecla = 'G'; Rotulo = 'Limpar Arquivos e Pastas Vazias (Temp)'; Acao = { Clear-EmptyFilesAndFolders } }
+        @{ Tecla = 'H'; Rotulo = 'Limpar Arquivos Temporários'; Acao = { Clear-TemporaryFiles } }
+        @{ Tecla = 'I'; Rotulo = 'Limpar Cache do Windows Update'; Acao = { Clear-WUCache } }
+        @{ Tecla = 'J'; Rotulo = 'Limpar Prefetch'; Acao = { Clear-Prefetch } }
+        @{ Tecla = 'K'; Rotulo = 'Limpar WinSxS (Limpeza de Componentes)'; Acao = { Clear-WinSxS } }
+        @{ Tecla = 'L'; Rotulo = 'Limpeza Profunda do Sistema'; Acao = { Clear-DeepSystemCleanup } }
+        # Fora da Rotina Completa (Z) de propósito: requer revisão humana.
+        @{ Tecla = 'M'; Rotulo = 'Remover Arquivos Duplicados (move p/ revisão por padrão, com backup)'; Acao = { Remove-DuplicateFiles } }
+        @{ Tecla = 'N'; Rotulo = 'Remover Pasta Windows.old'; Acao = { Remove-WindowsOld } }
+        @{ Tecla = 'Z'; Rotulo = 'Rotina Completa (Executa todas as opções relacionadas)'; Cor = 'Green'; Acao = { Invoke-Cleanup } }
+        @{ Tecla = 'X'; Rotulo = 'Voltar ao menu anterior'; Cor = 'Red' }
+    )
 }
 
 function Show-BloatwareMenu {
-    do {
-        Clear-Host
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " MENU: PRIVACIDADE E SEGURANÇA" -ForegroundColor Cyan
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " A) Aplicar Endurecimento de Privacidade Agressivo"
-        Write-Host " B) Aplicar Prevenção de Bloatware e Privacidade"
-        Write-Host " C) Desativar Serviços Desnecessários"
-        Write-Host " E) Desativar Windows Recall"
-        Write-Host " F) Forçar Remoção Completa do OneDrive"
-        Write-Host " H) Reforçar Segurança de Macros do Office"
-        Write-Host " I) Remover Aplicativos Pré-instalados (varredura com seleção)"
-        Write-Host " Z) Rotina Completa (Executa todas as opções relacionadas)" -ForegroundColor Green
-        Write-Host " X) Voltar ao menu anterior" -ForegroundColor Red
-        Write-Host "=============================================" -ForegroundColor Cyan
-
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Enable-PrivacyHardening; Show-SuccessMessage }   # NOVO: função órfã, agora acessível
-            'B' { Grant-PrivacyAndBloatwarePrevention; Show-SuccessMessage }
-            'C' { Disable-UnnecessaryServices; Show-SuccessMessage }
-            'E' { Disable-WindowsRecall; Show-SuccessMessage }
-            'F' { Remove-OneDrive-AndRestoreFolders; Show-SuccessMessage }
-            'H' { Grant-HardenOfficeMacros; Show-SuccessMessage }  # NOVO: função órfã, agora acessível
-            'I' { Invoke-BloatwareReview; Show-SuccessMessage } # Varredura com seleção: cobre apps pré-instalados, Copilot, etc.
-            'Z' { Invoke-Bloatware; Show-SuccessMessage } # Chama o orquestrador de Bloatware
-            'X' { return }
-            default {
-                Write-Host 'Opção inválida. Pressione qualquer tecla para continuar...' -ForegroundColor Yellow
-                $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
-            }
-        }
-    } while ($true)
+    Show-MenuSupremo -Titulo 'MENU: PRIVACIDADE E SEGURANÇA' -Itens @(
+        @{ Tecla = 'A'; Rotulo = 'Aplicar Endurecimento de Privacidade Agressivo'; Acao = { Enable-PrivacyHardening } }
+        @{ Tecla = 'B'; Rotulo = 'Aplicar Prevenção de Bloatware e Privacidade'; Acao = { Grant-PrivacyAndBloatwarePrevention } }
+        @{ Tecla = 'C'; Rotulo = 'Desativar Serviços Desnecessários'; Acao = { Disable-UnnecessaryServices } }
+        @{ Tecla = 'E'; Rotulo = 'Desativar Windows Recall'; Acao = { Disable-WindowsRecall } }
+        @{ Tecla = 'F'; Rotulo = 'Forçar Remoção Completa do OneDrive'; Acao = { Remove-OneDrive-AndRestoreFolders } }
+        @{ Tecla = 'H'; Rotulo = 'Reforçar Segurança de Macros do Office'; Acao = { Grant-HardenOfficeMacros } }
+        # Varredura com seleção: cobre apps pré-instalados, Copilot, etc.
+        @{ Tecla = 'I'; Rotulo = 'Remover Aplicativos Pré-instalados (varredura com seleção)'; Acao = { Invoke-BloatwareReview } }
+        @{ Tecla = 'Z'; Rotulo = 'Rotina Completa (Executa todas as opções relacionadas)'; Cor = 'Green'; Acao = { Invoke-Bloatware } }
+        @{ Tecla = 'X'; Rotulo = 'Voltar ao menu anterior'; Cor = 'Red' }
+    )
 }
 
 function Show-SystemPerformanceMenu {
-    do {
-        Clear-Host
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " MENU: SISTEMA E DESEMPENHO" -ForegroundColor Cyan
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " A) Ajustar Efeitos Visuais para Desempenho"
-        Write-Host " B) Criar Ponto de Restauração do Sistema"
-        Write-Host " C) Definir Plano de Energia Otimizado"
-        Write-Host " D) Otimizar Desempenho do Explorer"
-        Write-Host " E) Realizar Otimizações Gerais do Sistema"
-        Write-Host " Z) Rotina Completa (Executa todas as opções relacionadas)" -ForegroundColor Green
-        Write-Host " X) Voltar ao menu anterior" -ForegroundColor Red
-        Write-Host "=============================================" -ForegroundColor Cyan
-
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Set-VisualPerformance; Show-SuccessMessage }
-            'B' { New-SystemRestorePoint; Show-SuccessMessage }
-            'C' { Set-OptimizedPowerPlan; Show-SuccessMessage }
-            'D' { Optimize-ExplorerPerformance; Show-SuccessMessage }
-            'E' { Grant-SystemOptimizations; Show-SuccessMessage }
-            'Z' { Invoke-Tweaks; Show-SuccessMessage } # Chama o orquestrador
-            'X' { return }
-            default {
-                Write-Host 'Opção inválida. Pressione qualquer tecla para continuar...' -ForegroundColor Yellow
-                $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
-            }
-        }
-    } while ($true)
+    Show-MenuSupremo -Titulo 'MENU: SISTEMA E DESEMPENHO' -Itens @(
+        @{ Tecla = 'A'; Rotulo = 'Ajustar Efeitos Visuais para Desempenho'; Acao = { Set-VisualPerformance } }
+        @{ Tecla = 'B'; Rotulo = 'Criar Ponto de Restauração do Sistema'; Acao = { New-SystemRestorePoint } }
+        @{ Tecla = 'C'; Rotulo = 'Definir Plano de Energia Otimizado'; Acao = { Set-OptimizedPowerPlan } }
+        @{ Tecla = 'D'; Rotulo = 'Otimizar Desempenho do Explorer'; Acao = { Optimize-ExplorerPerformance } }
+        @{ Tecla = 'E'; Rotulo = 'Realizar Otimizações Gerais do Sistema'; Acao = { Grant-SystemOptimizations } }
+        @{ Tecla = 'Z'; Rotulo = 'Rotina Completa (Executa todas as opções relacionadas)'; Cor = 'Green'; Acao = { Invoke-Tweaks } }
+        @{ Tecla = 'X'; Rotulo = 'Voltar ao menu anterior'; Cor = 'Red' }
+    )
 }
 
 function Show-WindowsFeaturesMenu {
@@ -8576,7 +8374,7 @@ function Show-MainMenu {
         Write-Host " X) Sair" -ForegroundColor Red
         Write-Host "==============================================="
 
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
+        $key = Read-MenuKey
         switch ($key) {
             'A' { Show-AdvancedSettingsMenu }
             'B' { Show-DiagnosticsMenu }  # NOVO: menu de Diagnósticos (antes órfão, inalcançável)
@@ -8606,7 +8404,7 @@ function Show-MainMenu {
             }
             default {
                 Write-Host 'Opção inválida. Pressione qualquer tecla para continuar...' -ForegroundColor Yellow
-                $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown") # Espera por qualquer tecla
+                $null = Read-MenuKey # Espera por qualquer tecla
             }
         }
     } while ($true)
@@ -8724,6 +8522,51 @@ function Test-CommandExists {
 # Leitor único de tecla de menu: devolve o caractere em MAIÚSCULO.
 function Read-MenuKey {
     return [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
+}
+
+# Motor único dos menus de texto: desenha o título e as linhas, lê a tecla e executa a ação do item.
+# Itens: Tecla, Rotulo, Cor (opcional), Acao (scriptblock; sem Acao = "Voltar") e Sucesso (padrão $true).
+# Estilo Moldura: título dentro de moldura, borda final, Show-SuccessMessage após cada ação com Sucesso
+#   e aviso de opção inválida. Estilo Colchete: título "[TÍTULO]", sem borda final nem aviso; o
+#   Show-SuccessMessage roda após qualquer tecla que não seja "Voltar" (inclusive tecla desconhecida).
+function Show-MenuSupremo {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Titulo,
+        [ValidateSet('Moldura', 'Colchete')][string]$Estilo = 'Moldura',
+        [Parameter(Mandatory)][object[]]$Itens
+    )
+    $borda = '=' * 45
+    do {
+        Clear-Host
+        Write-Host $borda -ForegroundColor Cyan
+        if ($Estilo -eq 'Colchete') { Write-Host "`n[$Titulo]" -ForegroundColor Cyan }
+        else { Write-Host " $Titulo" -ForegroundColor Cyan }
+        Write-Host $borda -ForegroundColor Cyan
+        foreach ($item in $Itens) {
+            $linha = " $($item.Tecla)) $($item.Rotulo)"
+            if ($item.Cor) { Write-Host $linha -ForegroundColor $item.Cor } else { Write-Host $linha }
+        }
+        if ($Estilo -eq 'Moldura') { Write-Host $borda -ForegroundColor Cyan }
+
+        $key = Read-MenuKey
+        $escolhido = $null
+        foreach ($item in $Itens) { if ($item.Tecla -eq $key) { $escolhido = $item; break } }
+
+        if ($null -eq $escolhido) {
+            if ($Estilo -eq 'Moldura') {
+                Write-Host 'Opção inválida. Pressione qualquer tecla para continuar...' -ForegroundColor Yellow
+                $null = Read-MenuKey
+            } else {
+                Show-SuccessMessage
+            }
+        } elseif ($null -eq $escolhido.Acao) {
+            return
+        } else {
+            & $escolhido.Acao
+            if ($Estilo -eq 'Colchete' -or $escolhido.Sucesso -ne $false) { Show-SuccessMessage }
+        }
+    } while ($true)
 }
 
 # Espaço livre (GB) no drive informado (padrão: drive do sistema).
