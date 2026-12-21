@@ -182,6 +182,12 @@ function Get-CmsPastaTecnologia {
     return 'G:\Drives compartilhados\Tecnologia'
 }
 
+function Test-IsAdmin {
+    # Verdadeiro se a sessão atual é Administrador (usada pelas pré-checagens e por Initialize-AcessoRemoto).
+    $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
 function Test-ModoSimulacao {
     # Verdadeiro se o -WhatIf foi pedido de qualquer forma: no comando da função (herdado em $WhatIfPreference),
     # no parâmetro do script ($script:WhatIf) ou pela GUI ($global:WhatIf).
