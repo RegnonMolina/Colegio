@@ -5667,9 +5667,7 @@ function Invoke-All-DiagnosticsAdvanced {
 
 function Invoke-SFC-Scan {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Iniciando verificação SFC (System File Checker)..." -Type Info
     $activity = "Verificação SFC"
 
@@ -5697,9 +5695,7 @@ function Invoke-SFC-Scan {
 
 function Invoke-DISM-Scan {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Iniciando verificação DISM (Deployment Image Servicing and Management)..." -Type Info
     $activity = "Verificação DISM"
 
@@ -5727,9 +5723,7 @@ function Invoke-DISM-Scan {
 
 function Test-SMART-Drives {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Verificando saúde dos discos (SMART)..." -Type Info
     $activity = "Teste de Saúde SMART dos Discos"
 
@@ -5770,9 +5764,7 @@ function Test-SMART-Drives {
 
 function Test-Memory {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Iniciando agendamento de teste de memória..." -Type Info
     $activity = "Agendamento de Teste de Memória"
 
@@ -5801,10 +5793,8 @@ function Test-Memory {
 
 #region → FUNÇÕES DE TWEAKS DE PRIVACIDADE E REGISTRO (AJUSTADAS)
 
-# IMPORTANTE: Esta revisão assume que você tem uma função Write-Log definida que suporta o parâmetro -Type (ex: -Type Info, -Type Success, -Type TypeError).
-
 function Set-SystemTweaks {
-    [CmdletBinding(SupportsShouldProcess=$true, ConfirmImpact='High')] # Adicionado ConfirmImpact
+    [CmdletBinding(SupportsShouldProcess=$true, ConfirmImpact='High')]
     param(
         [Parameter(Mandatory=$false)]
         [switch]$ApplyPrivacyTweaks,
@@ -5816,29 +5806,21 @@ function Set-SystemTweaks {
         [switch]$ApplyExtraTweaks,
 
         [Parameter(Mandatory=$false)]
-        [switch]$RestoreDefaults # Usaremos a função Restore-ControlPanelTweaks para isso
+        [switch]$RestoreDefaults
     )
 
     Write-Log "Iniciando aplicação/restauração de tweaks no sistema..." -Type Info
 
-    # Regras de validação para evitar conflitos
     if ($ApplyPrivacyTweaks -and $RestoreDefaults) {
         Write-Log "Conflito: Não é possível aplicar tweaks de privacidade e restaurar padrões simultaneamente." -Type Error
         return
     }
-    # Adicione outras validações conforme necessário
 
-    # ---- Se o usuário quer restaurar padrões, chame a função específica de restauração ----
     if ($RestoreDefaults) {
         Write-Log "Executando restauração de configurações padrão..." -Type Info
-        Restore-ControlPanelTweaks # Chama a função que você já tem para restauração
-        return # Termina a função após a restauração
+        Restore-ControlPanelTweaks
+        return
     }
-
-    # ---- Dicionário consolidado para todas as alterações de "Grant-" ----
-    # Você pode manter este dicionário fora da função se preferir que ele seja global,
-    # ou construí-lo dinamicamente com base nos parâmetros.
-    # Para simplicidade, vou demonstrar como você combinaria os dicionários existentes.
 
     $allGrantTweaks = @{}
 
@@ -5857,8 +5839,6 @@ function Set-SystemTweaks {
 
     if ($ApplyPrivacyTweaks) {
         Write-Log "Preparando para aplicar tweaks de privacidade..." -Type Info
-        # Adicione aqui o conteúdo do dicionário $registryChanges de Grant-PrivacyTweaks
-        # Exemplo:
         $privacyChanges = @{
             "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection" = @{AllowTelemetry = 0; CommercialDataOptIn = 0; DoNotShowFeedbackNotifications = 1; MaxTelemetryAllowed = 0; UploadUserActivities = 0};
             "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection" = @{AllowTelemetry = 0; DoNotShowFeedbackNotifications = 1; MaxTelemetryAllowed = 0};
@@ -5895,9 +5875,6 @@ function Set-SystemTweaks {
 
     if ($ApplyControlPanelTweaks) {
         Write-Log "Preparando para aplicar tweaks do Painel de Controle/Explorer..." -Type Info
-        # Adicione aqui o conteúdo do dicionário $registryChanges de Grant-ControlPanelTweaks
-        # Certifique-se de que não há chaves duplicadas ou que os valores se sobreponham de forma indesejada.
-        # Se houver sobreposição, o último valor definido será o que prevalecerá.
         $cpTweaks = @{
             "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" = @{NoControlPanel = 0; NoViewContextMenu = 0; NoDesktop = 0; NoFind = 0};
             "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced" = @{Start_JumpListsItems = 0; IconsOnly = 1; ScanNetDrives = 0; HideFileExt = 0; ShowSuperHidden = 1; DisableShake = 1; DontShowNewInstall = 1; LaunchTo = 0; AutoArrange = 0};
@@ -5911,7 +5888,6 @@ function Set-SystemTweaks {
 
     if ($ApplyExtraTweaks) {
         Write-Log "Preparando para aplicar tweaks extras de otimização e segurança..." -Type Info
-        # Adicione aqui o conteúdo do dicionário $registryChanges de Grant-ExtraTweaks
         # Fora desta lista: WbioSrvc (Windows Hello), NlaSvc (detecção de rede), AeLookupSvc (chave
         # inexistente) e o descritor de segurança (SD) do TaskCache, que era inválido.
         $extraTweaks = @{
@@ -5945,7 +5921,6 @@ function Set-SystemTweaks {
         Merge-RegTweaks -Destino $allGrantTweaks -Origem $extraTweaks
     }
 
-    # Só continue se algum tweak foi selecionado para ser aplicado
     if ($allGrantTweaks.Count -eq 0) {
         Write-Log "Nenhum conjunto de tweaks 'Grant' foi selecionado para aplicação." -Type Info
         return
@@ -6005,12 +5980,9 @@ function Set-SystemTweaks {
 }
 
 # ---------------------------------------------------------------------------
-# IMPLEMENTAÇÃO das antigas Grant-*Tweaks (antes eram funções-fantasma: chamadas
-# em Invoke-Colegio, Invoke-Tweaks, Show-UtilitiesMenu, Show-FullMaintenage e no
-# bloco EXECUÇÃO PRINCIPAL, porém NUNCA definidas -> quebravam esses caminhos).
-# Reaproveitam integralmente os dicionários de registro já existentes e testados
-# dentro de Set-SystemTweaks, via seus switches -Apply*Tweaks. -Confirm:$false pra
-# não travar as rotinas com o prompt do ConfirmImpact='High' de Set-SystemTweaks.
+# Grant-*Tweaks reaproveitam os dicionários de registro de Set-SystemTweaks via
+# seus switches -Apply*Tweaks. -Confirm:$false evita travar as rotinas com o
+# prompt do ConfirmImpact='High' de Set-SystemTweaks.
 # ---------------------------------------------------------------------------
 function Set-PrivacyBaseline {
     <#
@@ -6267,9 +6239,7 @@ function Enable-PrivacyHardening {
 
 function Disable-Cortana-AndSearch {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Iniciando desativação de Cortana, Windows Search, Telemetria e Relatórios de Erro..." -Type Info
     $activity = "Desativando Cortana e Busca"
 
@@ -6340,8 +6310,7 @@ function Disable-UAC {
 
 function Disable-ActionCenter-Notifications {
     [CmdletBinding(SupportsShouldProcess = $true)]
-    param(
-    )
+    param()
     Write-Log "Iniciando desabilitação do Action Center e notificações..." -Type Info
     $activity = "Desativando Notificações e Action Center"
     if ($PSCmdlet.ShouldProcess("Action Center e Notificações", "desativar")) {
@@ -6412,14 +6381,12 @@ function Grant-SystemOptimizations {
 
     if ($PSCmdlet.ShouldProcess("otimizações do sistema", "executar")) {
         try {
-            # Otimizar inicialização (Boot Optimization)
             $currentStep++
             Grant-WriteProgress -Activity $activity -Status "Otimizando inicialização do sistema..." -PercentComplete (($currentStep / $totalSteps) * 100)
             Write-Log "Verificando otimização de inicialização (Boot Optimization)..." -Type Info
             try {
                 $bootKey = "HKLM:\SOFTWARE\Microsoft\Dfrg\BootOptimizeFunction"
                 if (Test-Path -LiteralPath $bootKey) {
-                    # Habilita otimização de inicialização (se desabilitado)
                     Set-ItemProperty -Path $bootKey -Name "Enable" -Value "Y" -Force -ErrorAction Stop
                     Write-Log "Otimização de inicialização configurada para 'Y'." -Type Success
                 } else {
@@ -6449,9 +6416,7 @@ function Grant-SystemOptimizations {
             Write-Log "Desativando despejos de memória..." -Type Info
             try {
                 Write-Log "ATENÇÃO: sem despejo de memória (CrashDump) não haverá dados para diagnosticar travas e telas azuis." -Type Warning
-                # Configura CrashDump para 0 (nenhum despejo)
                 Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl" -Name "CrashDumpEnabled" -Value 0 -Type DWord -Force -ErrorAction Stop
-                # Configura AutoReboot para 0 (não reiniciar automaticamente após BSOD)
                 Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl" -Name "AutoReboot" -Value 0 -Type DWord -Force -ErrorAction Stop
                 Write-Log "Despejos de memória desativados." -Type Success
             } catch {
@@ -6499,7 +6464,6 @@ function Grant-GPORegistrySettings {
             }
         }
     }
-    # Configuração de ShellFeedsTaskbarViewMode
     try {
         $feedsPath = "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Feeds"
         if ($PSCmdlet.ShouldProcess($feedsPath, "configurar ShellFeedsTaskbarViewMode")) {
@@ -6715,11 +6679,9 @@ function Optimize-ExplorerPerformance {
     Write-Log "Otimizando Windows Explorer para desempenho..." -Type Info
     if ($PSCmdlet.ShouldProcess("Windows Explorer", "otimizar")) {
         try {
-            # Desativar animações e efeitos visuais
             reg.exe add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v ListviewAlphaSelect /t REG_DWORD /d 0 /f | Out-Null
             reg.exe add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v ListviewShadow /t REG_DWORD /d 0 /f | Out-Null
             reg.exe add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v TaskbarAnimations /t REG_DWORD /d 0 /f | Out-Null
-            # Desativar painel de detalhes e de visualização
             reg.exe add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Modules\GlobalSettings\Sizer" /v DetailsContainerSizer /t REG_BINARY /d 00000000000000000000000000000000 /f | Out-Null # Desativar painel de detalhes
             reg.exe add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Modules\GlobalSettings\PreviewPaneSizer" /v PreviewPaneSizer /t REG_BINARY /d 00000000000000000000000000000000 /f | Out-Null # Desativar painel de visualização
             Write-Log "Windows Explorer otimizado para desempenho." -Type Success
@@ -6732,7 +6694,7 @@ function Optimize-ExplorerPerformance {
 function New-SystemRestorePoint {
     Write-Log "Criando ponto de restauração do sistema..." -Type Warning
     try {
-        # #9: garante Proteção do Sistema ligada no drive do sistema e remove o throttle de 24h
+        # Garante Proteção do Sistema ligada no drive do sistema e remove o throttle de 24h
         # entre pontos — senão o Checkpoint-Computer falha/ignora silenciosamente e a rede de
         # segurança nunca existe de fato.
         try { Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction SilentlyContinue } catch {}
@@ -6826,7 +6788,7 @@ function Disable-UnnecessaryServices {
 function Update-WindowsAndDrivers {
     Write-Log "Verificando e instalando atualizações do Windows..." -Type Warning
     try {
-        # #8: só instala o módulo se ausente; falha de módulo/rede é tratada sem derrubar a rotina.
+        # Só instala o módulo se ausente; falha de módulo/rede é tratada sem derrubar a rotina.
         if (-not (Get-Module -ListAvailable -Name PSWindowsUpdate)) {
             Write-Log "Instalando módulo PSWindowsUpdate..." -Type Info
             Install-Module PSWindowsUpdate -Force -Scope CurrentUser -ErrorAction Stop
@@ -6839,7 +6801,7 @@ function Update-WindowsAndDrivers {
         Write-Log "Erro ao atualizar o Windows (PSWindowsUpdate indisponível?): $_" -Type Error
     }
     try {
-        # #8: guard de winget — em LTSC/Windows recém-instalado o winget pode não existir.
+        # Guard de winget — em LTSC/Windows recém-instalado o winget pode não existir.
         if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
             Write-Log "winget não encontrado — pulando atualização de drivers via winget." -Type Warning
         } else {
@@ -7040,8 +7002,6 @@ function Set-OptimizedPowerPlan {
 #endregion
 
 function Remove-OneDrive-AndRestoreFolders {
-    # CORREÇÃO #8 (auditoria): esta função destrutiva era a única de remoção SEM ShouldProcess.
-    # Agora suporta -WhatIf/-Confirm e pede confirmação por ser de alto impacto.
     [CmdletBinding(SupportsShouldProcess=$true, ConfirmImpact='High')]
     param()
     Write-Log "Removendo OneDrive e restaurando pastas padrão..." -Type Warning
@@ -7081,15 +7041,12 @@ Write-Output "Removing OneDrive leftovers"
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:localappdata\Microsoft\OneDrive"
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:programdata\Microsoft OneDrive"
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:systemdrive\OneDriveTemp"
-# check if directory is empty before removing:
 If ((Test-Path "$env:userprofile\OneDrive") -and ((Get-ChildItem "$env:userprofile\OneDrive" -Recurse -Force -ErrorAction SilentlyContinue | Measure-Object).Count -eq 0)) {
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:userprofile\OneDrive"
 }
 
-# CORREÇÃO #10 (auditoria): estender a limpeza de sobras do OneDrive para TODOS os
-# perfis de usuário, de forma SEGURA. A pasta "OneDrive" de cada perfil só é apagada
-# se estiver VAZIA (evita destruir arquivos ainda sincronizados). As sobras de cache
-# em AppData\Local\Microsoft\OneDrive são seguras de remover.
+# A pasta "OneDrive" de cada perfil só é apagada se estiver VAZIA (evita destruir
+# arquivos ainda sincronizados); o cache em AppData\Local\Microsoft\OneDrive é seguro de remover.
 Write-Output "Removendo sobras do OneDrive de todos os perfis de usuario (seguro, so pasta vazia)"
 Get-ChildItem -Path "$env:SystemDrive\Users" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
     $profileOneDrive = Join-Path $_.FullName "OneDrive"
@@ -7268,9 +7225,7 @@ function Restore-DefaultUAC {
     Write-Log "Tentando restaurar as configurações padrão do UAC..." -Type Warning
 
     try {
-        # Define EnableLUA para 1 para ativar o UAC
         Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name "EnableLUA" -Value 1 -Force -ErrorAction Stop | Out-Null
-        # Define ConsentPromptBehaviorAdmin para 5 (padrão) para o prompt de consentimento para administradores
         Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name "ConsentPromptBehaviorAdmin" -Value 5 -Force -ErrorAction Stop | Out-Null
 
         Write-Log "UAC restaurado para as configurações padrão com sucesso. Será necessário reiniciar para que as alterações tenham efeito completo." -Type Success
@@ -7288,7 +7243,7 @@ function Restore-DefaultIPv6 {
     if (-not $PSCmdlet.ShouldProcess("IPv6", "restaurar DisabledComponents anterior")) { return }
     try {
         $chave = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters"
-        $bkp = "C:\ScriptsLogs\ipv6_DisabledComponents.bak"
+        $bkp = Get-SupremoBackupIPv6
         $anterior = $null
         if (Test-Path -LiteralPath $bkp) {
             $anterior = (Get-Content -LiteralPath $bkp -ErrorAction Stop | Select-Object -First 1)
@@ -7460,10 +7415,8 @@ function Restore-BloatwareSafe {
     Show-SuccessMessage
 }
 
-# IMPLEMENTAÇÃO (antes era função-fantasma: chamada em Invoke-Undo e no ramo
-# -RestoreDefaults de Set-SystemTweaks, mas nunca definida). Restore FOCADA apenas
-# das chaves de Painel de Controle/Explorer para o padrão do Windows — os mesmos
-# valores-padrão já autorados na seção "Explorer e Visual FX" de Restore-SystemDefaults.
+# Restauração focada apenas nas chaves de Painel de Controle/Explorer, com os mesmos
+# valores-padrão da seção "Explorer e Visual FX" de Restore-SystemDefaults.
 function Restore-ControlPanelTweaks {
     [CmdletBinding(SupportsShouldProcess=$true)]
     param()
@@ -7620,7 +7573,6 @@ function Restore-SystemDefaults {
             foreach ($path in $restoreDefaults.Keys) {
                 $currentChange++
                 $percentComplete = ($currentChange / $totalChanges) * 100
-                # Usar Grant-WriteProgress se disponível
                 Grant-WriteProgress -Activity $activity -Status "Processando caminho: $path" -PercentComplete $percentComplete
 
                 # Não precisamos criar a chave aqui, pois estamos restaurando valores em chaves que deveriam existir.
