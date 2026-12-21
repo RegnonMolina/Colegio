@@ -8083,6 +8083,178 @@ function Show-DiagnosticsMenu {
     } while ($true)
 }
 
+function Initialize-AcessoRemoto {
+    <#
+    .SYNOPSIS
+        Prepara este notebook para acesso remoto (equivalente ao PWS.cmd da pasta Tecnologia) e,
+        opcionalmente, inclui máquinas/faixas no TrustedHosts.
+    .DESCRIPTION
+        Em ordem: (1) política de execução do usuário = RemoteSigned (nunca Unrestricted);
+        (2) redes conectadas como Privadas (em rede Pública o WinRM recusa conexões);
+        (3) liga o WinRM e abre o firewall (Enable-PSRemoting, também no Windows PowerShell 5.1);
+        (4) PowerShell 7 (Update-PowerShell, idempotente); (5) TrustedHosts, só se pedido.
+        NÃO cria conta nem senha de administrador (isso fica no "Remoto 1" da pasta Tecnologia).
+        Repositório público: nenhuma faixa de IP é embutida; informe em -TrustedHosts ou use
+        -FaixaLocal, ou digite quando o console perguntar.
+    .PARAMETER TrustedHosts
+        Hosts, IPs ou faixas separados por vírgula (ex.: 'NOTE-01,192.168.1.*'). Vazio = não mexe,
+        a menos que -FaixaLocal seja usado ou o console interativo pergunte. '*' sozinho é recusado.
+    .PARAMETER FaixaLocal
+        Inclui a faixa /24 da rede atual deste notebook (calculada pelo IP do adaptador com gateway).
+    .PARAMETER SemPowerShell7
+        Pula a instalação/atualização do PowerShell 7.
+    #>
+    [CmdletBinding(SupportsShouldProcess=$true)]
+    param(
+        [string]$TrustedHosts = '',
+        [switch]$FaixaLocal,
+        [switch]$SemPowerShell7
+    )
+
+    if (-not (Test-IsAdmin)) {
+        Write-Log "Preparar acesso remoto exige Administrador. Abra o script como administrador e repita." -Type Error
+        return
+    }
+    # Simulação: -WhatIf do script/GUI não define $WhatIfPreference; Test-ModoSimulacao cobre os três caminhos.
+    $simular = Test-ModoSimulacao
+    $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $pwsh7 = Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'
+    $falhas = 0
+    Write-Log "Iniciando a preparação do acesso remoto..." -Type Info
+
+    # 1. Política de execução do usuário (RemoteSigned; Unrestricted permanente é proibido).
+    #    O escopo CurrentUser é separado entre o Windows PowerShell 5.1 (registro) e o 7 (json): grava nos dois.
+    if ($simular) {
+        Write-Log "Simulação: definiria a política de execução do usuário como RemoteSigned (5.1 e 7)." -Type Info
+    } elseif ($PSCmdlet.ShouldProcess("Política de execução (CurrentUser)", "definir RemoteSigned")) {
+        try {
+            Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned -Force -ErrorAction Stop
+            foreach ($outro in @($ps51, $pwsh7)) {
+                if ((Test-Path -LiteralPath $outro) -and ($outro -ne (Get-Process -Id $PID).Path)) {
+                    & $outro -NoProfile -Command "Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned -Force" 2>$null
+                }
+            }
+            Write-Log "Política de execução do usuário: RemoteSigned." -Type Success
+        } catch {
+            # Com -ExecutionPolicy Bypass na janela, o Windows grava a política mas avisa de escopo mais específico.
+            if ($_.FullyQualifiedErrorId -match 'ExecutionPolicyOverride' -or $_.Exception.Message -match '(sobrescrit|substitu|overrid)') {
+                Write-Log "Política RemoteSigned gravada (o aviso de escopo mais específico é esperado)." -Type Info
+            } else {
+                Write-Log "Não consegui gravar a política de execução: $($_.Exception.Message)" -Type Warning
+            }
+        }
+    }
+
+    # 2. Redes conectadas como Privadas
+    if ($simular) {
+        Write-Log "Simulação: colocaria as redes Públicas como Privadas." -Type Info
+    } elseif ($PSCmdlet.ShouldProcess("Redes conectadas", "marcar como Privadas")) {
+        try {
+            $publicas = @(Get-NetConnectionProfile -ErrorAction Stop | Where-Object { $_.NetworkCategory -eq 'Public' })
+            foreach ($p in $publicas) {
+                Set-NetConnectionProfile -InterfaceIndex $p.InterfaceIndex -NetworkCategory Private -ErrorAction Stop
+                Write-Log "Rede '$($p.Name)' colocada como Privada." -Type Info
+            }
+            if ($publicas.Count -eq 0) { Write-Log "Nenhuma rede Pública conectada." -Type Info }
+        } catch {
+            Write-Log "Não consegui ajustar o perfil das redes: $($_.Exception.Message)" -Type Warning
+        }
+    }
+
+    # 3. WinRM + firewall (endpoint do Windows PowerShell 5.1 e, se for o caso, do PowerShell 7)
+    $remotoCmd = 'Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null'
+    if ($simular) {
+        Write-Log "Simulação: ligaria o WinRM, liberaria o firewall e registraria os endpoints (5.1 e 7)." -Type Info
+    } elseif ($PSCmdlet.ShouldProcess("WinRM", "ligar e abrir o firewall (Enable-PSRemoting)")) {
+        try {
+            Set-Service -Name WinRM -StartupType Automatic -ErrorAction SilentlyContinue
+            Start-Service -Name WinRM -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $ps51) {
+                & $ps51 -NoProfile -Command $remotoCmd
+                if ($LASTEXITCODE -ne 0) { throw "Enable-PSRemoting no Windows PowerShell 5.1 terminou com código $LASTEXITCODE." }
+            }
+            Write-Log "Acesso remoto (WinRM) ligado e firewall liberado (endpoint do 5.1)." -Type Success
+        } catch {
+            $falhas++
+            Write-Log "Falha ao ligar o acesso remoto: $($_.Exception.Message)" -Type Error
+        }
+    }
+
+    # 4. PowerShell 7 (instala/atualiza e registra o endpoint dele, que só existe depois da instalação)
+    if (-not $SemPowerShell7) {
+        Update-PowerShell -WhatIf:$simular
+        # O winget devolve -1978335189 quando já está atualizado; zera para a GUI não marcar erro.
+        if ($LASTEXITCODE -eq -1978335189) { $global:LASTEXITCODE = 0 }
+        if (-not $simular -and (Test-Path -LiteralPath $pwsh7)) {
+            try {
+                & $pwsh7 -NoProfile -Command $remotoCmd
+                if ($LASTEXITCODE -ne 0) { throw "Enable-PSRemoting no PowerShell 7 terminou com código $LASTEXITCODE." }
+                Write-Log "Endpoint do PowerShell 7 registrado para acesso remoto." -Type Success
+            } catch {
+                $falhas++
+                Write-Log "Falha ao registrar o endpoint do PowerShell 7: $($_.Exception.Message)" -Type Error
+            }
+        }
+    }
+
+    # 5. TrustedHosts (opcional)
+    $alvos = New-Object System.Collections.Generic.List[string]
+    foreach ($t in ($TrustedHosts -split '[,;\s]+')) { if ($t) { $alvos.Add($t) } }
+    if ($FaixaLocal -or ($alvos.Count -eq 0 -and -not $PSBoundParameters.ContainsKey('TrustedHosts') -and (Test-ConsoleInterativoSupremo))) {
+        if (-not $FaixaLocal) {
+            $resp = Read-Host "TrustedHosts: digite hosts/IPs/faixas separados por vírgula (ex.: NOTE-01,192.168.1.*), L = faixa da rede atual, vazio = pular"
+            # "L" vale sozinho ou dentro da lista (ex.: "L, NOTE-01"); os demais itens seguem para validação
+            foreach ($t in ($resp -split '[,;\s]+')) {
+                if ($t -match '^[Ll]$') { $FaixaLocal = $true } elseif ($t) { $alvos.Add($t) }
+            }
+        }
+    }
+    if ($FaixaLocal) {
+        try {
+            $cfg = Get-NetIPConfiguration -ErrorAction Stop | Where-Object { $_.IPv4DefaultGateway -and $_.IPv4Address } | Select-Object -First 1
+            $ip = [string]@($cfg.IPv4Address.IPAddress)[0]
+            if ($ip -match '^(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$') { $alvos.Add("$($Matches[1]).*"); Write-Log "Faixa da rede atual: $($Matches[1]).*" -Type Info }
+            else { Write-Log "Não consegui descobrir a faixa da rede atual." -Type Warning }
+        } catch { Write-Log "Não consegui descobrir a faixa da rede atual: $($_.Exception.Message)" -Type Warning }
+    }
+
+    if ($alvos.Count -eq 0) {
+        Write-Log "TrustedHosts não alterado (nada informado)." -Type Info
+    } else {
+        $validos = New-Object 'System.Collections.Generic.List[string]'
+        $vistos = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        foreach ($a in $alvos) {
+            if (($a -replace '[*.:]', '') -eq '') { Write-Log "Recusado: '$a' autorizaria qualquer máquina. Informe hosts ou faixas com parte fixa (ex.: 192.168.1.*)." -Type Error }
+            elseif ($a -notmatch '^[A-Za-z0-9_.*:-]+$') { Write-Log "Entrada ignorada (caracteres inválidos): $a" -Type Warning }
+            elseif ($vistos.Add($a)) { $validos.Add($a) }
+        }
+        if ($validos.Count -gt 0 -and $simular) {
+            Write-Log "Simulação: incluiria no TrustedHosts: $($validos -join ', ')." -Type Info
+        } elseif ($validos.Count -gt 0 -and $PSCmdlet.ShouldProcess("TrustedHosts", "incluir: $($validos -join ', ')")) {
+            try {
+                Start-Service -Name WinRM -ErrorAction SilentlyContinue
+                $atual = @(([string](Get-Item -Path WSMan:\localhost\Client\TrustedHosts -ErrorAction Stop).Value) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+                if ($atual -contains '*') { Write-Log "Atenção: o TrustedHosts deste notebook já contém '*' (qualquer máquina)." -Type Warning }
+                $novos = @($validos | Where-Object { $atual -notcontains $_ })
+                if ($novos.Count -gt 0) {
+                    # -Concatenate preserva o que já estava autorizado
+                    Set-Item -Path WSMan:\localhost\Client\TrustedHosts -Value ($novos -join ',') -Concatenate -Force -ErrorAction Stop
+                    Write-Log "TrustedHosts: incluído(s) $($novos -join ', ')." -Type Success
+                } else {
+                    Write-Log "TrustedHosts: já estavam autorizados ($($validos -join ', '))." -Type Info
+                }
+                Write-Log ("TrustedHosts agora: " + [string](Get-Item -Path WSMan:\localhost\Client\TrustedHosts).Value) -Type Info
+            } catch {
+                $falhas++
+                Write-Log "Falha ao ajustar o TrustedHosts: $($_.Exception.Message)" -Type Error
+            }
+        }
+    }
+    if ($simular) { Write-Log "Simulação do acesso remoto concluída (nada foi alterado)." -Type Info }
+    elseif ($falhas -gt 0) { Write-Log "Preparação do acesso remoto terminou com $falhas falha(s); veja os erros acima." -Type Warning }
+    else { Write-Log "Preparação do acesso remoto concluída." -Type Success }
+}
+
 function Show-NetworkMenu {
     do {
         Clear-Host
@@ -8100,6 +8272,7 @@ function Show-NetworkMenu {
         Write-Host " I) Mostrar Informações de Rede"
         Write-Host " J) Testar Velocidade da Internet"
         Write-Host " K) Resetar Google Drive Desktop (destrutivo)" -ForegroundColor Yellow
+        Write-Host " L) Preparar Acesso Remoto e TrustedHosts"
         Write-Host " Z) Rotina Completa (Executa todas as opções relacionadas)" -ForegroundColor Green
         Write-Host " X) Voltar ao menu anterior" -ForegroundColor Red
         Write-Host "=============================================" -ForegroundColor Cyan
@@ -8117,6 +8290,7 @@ function Show-NetworkMenu {
             'I' { Show-NetworkInfo; Show-SuccessMessage }
             'J' { Test-InternetSpeed; Show-SuccessMessage }
             'K' { Reset-GoogleDriveDesktop; Show-SuccessMessage }
+            'L' { Initialize-AcessoRemoto; Show-SuccessMessage }
             'Z' { Invoke-NetworkUtilities; Show-SuccessMessage } # Chama o orquestrador de Redes
             'X' { return }
             default {
