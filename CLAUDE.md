@@ -18,7 +18,10 @@ Repositório PÚBLICO `RegnonMolina/Colegio`, clone oficial em `C:\Dev\Colegio`.
 - Fonte dos valores: `_PADRAO_V2/gerados/tokens.psd1` (repositório Planilha_Mestra, `tokens-v2.json`). O `Gui.ps1` é baixado sozinho via `irm | iex` e não pode ler arquivo do disco, então o bloco `TOKENS:START/END` no topo do `Gui.ps1` é uma **cópia** do psd1. Mudou o token? Regerar lá e copiar o bloco para cá; nunca inventar hex no `Gui.ps1`.
 - `ConvertTo-GuiTemaV2` traduz os nomes v2 (`Paper`, `Surface`, `Crit`...) para os recursos que o XAML usa (`Bg`, `Panel`, `Danger`...); `Set-GuiTokens` aplica cores e a sombra do cartão (`CartaoEfeito`).
 - Estilos com gatilhos de hover e foco ficam em `$global:GuiEstilosXaml` (botões, campos e itens de lista). ComboBox e CheckBox usam o modelo padrão do WPF (sem hover próprio).
-- Alto contraste não vem do v2 (exceção de acessibilidade). Ícone da janela usa sempre o acento claro `#0f5c56`.
+- Alto contraste não vem do v2 (exceção de acessibilidade). Ícone da janela usa sempre o acento `#10b26c` (cache em `%APPDATA%\ScriptSupremo\app-icon.png`; apagar para regerar).
+
+## Paleta (2026-12-21)
+Branco Polar `#edf0ee` (tema claro) e Grafite `#1c1f22` (tema escuro) como neutros; destaque Verde Esmeralda `#10b26c` (10%), texto sobre o verde em Grafite (branco reprova, 2,8:1). Hover `#0e9a5e` no claro. O verde-petróleo `#0f5c56` não volta como cor de marca: o CI falha se aparecer em `Gui.ps1` fora de comentários. Estados (Good, Attn, Crit, Info) e alto contraste ficam como estavam.
 - Botão de ação perigosa: estilo próprio `BotaoPerigoso` (fundo `Danger`, texto `OnCrit`, hover só por opacidade, nunca vira verde); `New-GuiBotao -Perigoso`. O runspace de fundo (`New-GuiWorkerRunspace`) recebe `GuiTokensV2`, senão os diálogos perdem a FontFamily.
 
 ## Validação obrigatória antes de publicar
