@@ -7076,29 +7076,29 @@ Write-Log "Digite o caminho da pasta onde está o backup do registro:" -Type Inf
     else { Write-Log "Restauração concluída com $falhas falha(s). Verifique o log." -Type Error }
 }
 
-function Invoke-WindowsActivator {
-    Clear-Host
-Write-Log "==== ATIVAÇÃO DO WINDOWS ====" -Type Info
-Write-Log "Executando script de ativação oficial (get.activated.win)..." -Type Warning
+# Scripts externos pedem console e janela próprios (interação, WPF, ReadKey). Dentro do runspace da GUI
+# não há console, então rodam num Windows PowerShell novo e visível; ele herda a elevação deste processo.
+function Start-ScriptExternoInterativo {
+    param([Parameter(Mandatory)][string]$Nome, [Parameter(Mandatory)][string]$Url)
+    Write-Log "Abrindo $Nome numa janela própria do PowerShell (origem: $Url)..." -Type Warning
     try {
-        irm https://get.activated.win | iex
-        Write-Log "Script de ativação executado com sucesso." -Type Success
+        $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $comando = "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm '$Url' | iex"
+        Start-Process -FilePath $ps51 -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-Command', $comando) -ErrorAction Stop
+        Write-Log "$Nome aberto em outra janela; acompanhe e feche por lá." -Type Success
     } catch {
-        Write-Log "Erro ao executar o script de ativação: $_" -Type Error
+        Write-Log "Erro ao abrir ${Nome}: $($_.Exception.Message)" -Type Error
     }
-    
+}
+
+function Invoke-WindowsActivator {
+    Write-Log "==== ATIVAÇÃO DO WINDOWS ====" -Type Info
+    Start-ScriptExternoInterativo -Nome 'o ativador get.activated.win' -Url 'https://get.activated.win'
 }
 
 function Invoke-ChrisTitusToolbox {
-    Clear-Host
-Write-Log "==== CHRIS TITUS TOOLBOX ====" -Type Info
-Write-Log "Executando toolbox oficial do site christitus.com..." -Type Warning
-    try {
-        irm christitus.com/win | iex
-        Write-Log "Chris Titus Toolbox executado com sucesso." -Type Success
-    } catch {
-        Write-Log "Erro ao executar o script do Chris Titus: $_" -Type Error
-    }
+    Write-Log "==== CHRIS TITUS TOOLBOX ====" -Type Info
+    Start-ScriptExternoInterativo -Nome 'o Chris Titus Toolbox' -Url 'https://christitus.com/win'
 }
 
 function Update-ScriptFromCloud {
