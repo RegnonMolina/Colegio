@@ -10,6 +10,7 @@ Repositório PÚBLICO `RegnonMolina/Colegio`, clone oficial em `C:\Dev\Colegio`.
 ## Arquivos
 - `MaintenanceColegio.ps1`: script principal (funções de manutenção, Write-Log, menu de texto).
 - `Gui.ps1`: interface WPF; lê o log do principal pelas tags do Write-Log (`[ERRO]`, `[CRÍTICO]`, `[AVISO]`, `[SUCESSO]`, `[INFORMAÇÃO]`).
+- Estrutura interna (refatoração de dez/2026, comportamento idêntico): `Get-SupremoAcoes` é o registro único de ações (a GUI deriva dele o catálogo e as rotinas); `Get-SupremoSequencia` + `Invoke-SupremoSequencia` descrevem os orquestradores `Invoke-*` como lista de etapas; `Show-MenuSupremo` desenha os menus de texto a partir de itens; `Get-SupremoLogPath`/`Get-SupremoPastaLogs` centralizam caminhos e `Get-SupremoNiveisLog` os níveis do log; `Get-PerfilSupremoTexto` guarda o texto entregue do perfil; `New-GuiSessionState` monta os runspaces da GUI. Dado compartilhado entre os dois arquivos vira função no principal (o runspace só copia funções com hífen e poucos globais). Código morto removido: menus e confirmações sem chamador, `Safe-WriteProgress`, `Grant-TrackProgress`, `ConvertTo-GuiResumoExec` e as chaves `Cleanup`/`GPORegistrySettings` de `$ScriptConfig`.
 - `Apps.example.json` e `WiFi.local.example.json`: modelos de configuração local.
 - `CHANGELOG.md` e `README.md`: histórico e uso.
 

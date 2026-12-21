@@ -4,6 +4,18 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/).
 
 ## [Não lançado] - GUI repaginada
 
+### Refatoração interna sem mudança de comportamento
+- Registro único de ações (`Get-SupremoAcoes`), orquestradores como listas de etapas (`Get-SupremoSequencia`), menus de texto por `Show-MenuSupremo`, caminhos e níveis de log centralizados, texto do perfil em `Get-PerfilSupremoTexto`, runspaces da GUI por `New-GuiSessionState`.
+- Código morto removido (sem chamadores em nenhum dos dois arquivos, README ou workflow): `Suspend-Script`, `Test-RequiredFunctions`, `Show-PersonalizationMenu`, `Show-UtilitiesMenu`, `Show-WindowsFeaturesMenu`, `Restart-ComputerConfirmation`, `Stop-ComputerConfirmation`, `Grant-TrackProgress`, `Safe-WriteProgress`, `ConvertTo-GuiResumoExec` e as chaves `Cleanup` e `GPORegistrySettings` de `$ScriptConfig`. Parâmetros de linha de comando e funções do catálogo da GUI foram mantidos.
+- Menu de texto: o antigo submenu de utilitários (`Show-UtilitiesMenu`) já não era alcançável por nenhum menu.
+
+### Preparar acesso remoto e TrustedHosts (porte do PWS.cmd)
+- **Nova função `Initialize-AcessoRemoto`** (menu Rede e outros, opção L; GUI, categoria Rede): política de execução do usuário RemoteSigned, redes como Privadas, WinRM ligado com firewall liberado (Windows PowerShell 5.1 e 7), PowerShell 7 via `Update-PowerShell` e, opcionalmente, inclusão de hosts ou faixas no TrustedHosts.
+- **TrustedHosts:** `-TrustedHosts 'NOTE-01,192.168.1.*'`, `-FaixaLocal` (calcula a /24 da rede atual) ou pergunta no console. Preserva o que já estava autorizado, não duplica e recusa `*` sozinho. Nenhuma faixa de IP é embutida (repositório público).
+- Não cria conta nem senha de administrador (continua no "Remoto 1" da pasta Tecnologia).
+- Simulação real (`Test-ModoSimulacao`): `-WhatIf` não altera nada. Política de execução gravada nos dois hosts (5.1 e 7); endpoint do 7 registrado após instalá-lo; recusa `*`, `**` e `*.*.*.*`; falhas do `Enable-PSRemoting` filho entram no resultado.
+- Testado: parser limpo no 5.1 e no 7, simulação com `-WhatIf` (validação, faixa local, recusas), revisão independente. Não testado ao vivo com administrador (WinRM, firewall e TrustedHosts reais).
+
 ### Padrão visual v2 na GUI
 - **Tokens v2 no `Gui.ps1`:** `$global:GuiTemas` (Claro e Escuro) agora deriva do bloco `TOKENS:START/END`, cópia de `_PADRAO_V2/gerados/tokens.psd1` v2.0.0 (Planilha_Mestra). Neutros esverdeados no lugar do azul acinzentado do GitHub, acento escuro clareado para `#4fb3a9` (antes ficava `#0f5c56` e perdia contraste), estados `Good`, `Attn`, `Crit` e `Info` do padrão. Alto contraste continua como exceção.
 - **Hover, foco e pressionado:** botões, campos e itens de lista ganharam `ControlTemplate` com gatilhos (hover em `Accent`, foco com borda de 2 px, pressionado em `AccentSoft`/`AccentStrong`). Cartões de status mudam a borda no hover.

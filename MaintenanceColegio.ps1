@@ -76,31 +76,55 @@ Write-Host "--------------------------------------------------------------------
 # =========================================================================
 
 # Configurações globais do PowerShell
-# CORREÇÃO #2 (auditoria): 'None' desligava TODAS as confirmações e anulava o
-# ShouldProcess das funções de remoção (a "segurança" ficava só cosmética).
-# Revertido para o comportamento padrão do PowerShell: operações destrutivas com
-# ConfirmImpact='High' passam a pedir confirmação.
-# >>> Para rodar 100% silencioso de novo (como era antes), descomente a linha abaixo:
-# $global:ConfirmPreference = 'None'
+# ConfirmPreference fica no padrão do PowerShell: 'None' desligaria todas as confirmações e anularia o
+# ShouldProcess das funções de remoção (ConfirmImpact='High').
 $global:ProgressPreference = 'Continue'
 $global:ErrorActionPreference = 'Continue'
 $global:WarningPreference = 'Continue'
 $global:VerbosePreference = 'SilentlyContinue'
 $global:DebugPreference = 'SilentlyContinue'
 
+# Caminhos e níveis de log. São funções (e não variáveis) porque o runspace da GUI só copia funções
+# com hífen no nome: assim os dois lados enxergam a mesma fonte.
+function Get-SupremoPastaLogs { return 'C:\ScriptsLogs' }
+
+function Get-SupremoLogPath { return "$(Get-SupremoPastaLogs)\$env:COMPUTERNAME-ScriptLog.log" }
+
+function Get-SupremoBackupIPv6 { return "$(Get-SupremoPastaLogs)\ipv6_DisabledComponents.bak" }
+
+function Get-SupremoBackupDns { return "$(Get-SupremoPastaLogs)\dns_backup.json" }
+
+function Get-SupremoLogAtual {
+    # Caminho do log em uso: $ScriptConfig.LogFilePath; no runspace da GUI ele pode faltar, então há o padrão.
+    if ($ScriptConfig -and $ScriptConfig.LogFilePath) { return $ScriptConfig.LogFilePath }
+    return Get-SupremoLogPath
+}
+
+# Recarregar o script (irm | iex na mesma janela) descarta a tabela em cache da versão anterior.
+$script:SupremoNiveisCache = $null
+function Get-SupremoNiveisLog {
+    # Tabela única dos níveis de log (guardada em cache por runspace):
+    #   Type = valor de -Type; Tag = texto no log em português; Cor = cor do console;
+    #   Gui  = classe do nível para a GUI e para a contagem de erros (erro, aviso, sucesso ou info).
+    if (-not $script:SupremoNiveisCache) {
+        $script:SupremoNiveisCache = @(
+            [pscustomobject]@{ Type = 'Info';     Tag = 'INFORMAÇÃO'; Cor = 'Cyan';     Gui = 'info' }
+            [pscustomobject]@{ Type = 'Success';  Tag = 'SUCESSO';    Cor = 'Green';    Gui = 'sucesso' }
+            [pscustomobject]@{ Type = 'Warning';  Tag = 'AVISO';      Cor = 'Yellow';   Gui = 'aviso' }
+            [pscustomobject]@{ Type = 'Error';    Tag = 'ERRO';       Cor = 'Red';      Gui = 'erro' }
+            [pscustomobject]@{ Type = 'Debug';    Tag = 'DEPURAÇÃO';  Cor = 'DarkGray'; Gui = 'info' }
+            [pscustomobject]@{ Type = 'Verbose';  Tag = 'VERBOSE';    Cor = 'Gray';     Gui = 'info' }
+            [pscustomobject]@{ Type = 'Critical'; Tag = 'CRÍTICO';    Cor = 'Magenta';  Gui = 'erro' }
+        )
+    }
+    return $script:SupremoNiveisCache
+}
+
 # Configurações do script
 $ScriptConfig = @{
     Version = "2.4.0"
-    LogFilePath = "C:\ScriptsLogs\$env:COMPUTERNAME-ScriptLog.log"
+    LogFilePath = Get-SupremoLogPath
     ConfirmBeforeDestructive = $true
-    Cleanup = @{
-        CleanTemporaryFiles = $true
-        CleanWUCache = $true
-        OptimizeVolumes = $true
-        PerformDeepSystemCleanup = $true
-        ClearDNSCache = $true
-        DisableMemoryDumps = $true
-    }
     PrivacyTweaks = @{
         DisableTelemetry = $true
         DisableDiagnosticData = $true
@@ -115,15 +139,6 @@ $ScriptConfig = @{
         DisableWidgets = $true
         DisableNewsAndInterests = $true
         DisableWifiSense = $true
-    }
-    GPORegistrySettings = @{
-        EnableUpdateManagement = $true
-        DisableAutoReboot = $true
-        SetScheduledUpdateTime = $true
-        DisableDriverUpdates = $true
-        ConfigureEdge = $true
-        ConfigureChrome = $true
-        DisableWindowsTips = $true
     }
     UITweaks = @{
         EnableDarkMode = $true
@@ -140,27 +155,20 @@ $ScriptConfig = @{
     }
 }
 
-# Detecta Windows 11 (build >= 22000) — usado por Grant-UITweaks e afins (antes $IsWindows11 nunca era definido).
+# Windows 11 = build >= 22000 (usado por Grant-UITweaks e afins)
 $global:IsWindows11 = ([Environment]::OSVersion.Version.Build -ge 22000)
 
-# Inicializa o arquivo de log
 Set-Content -Path $ScriptConfig.LogFilePath -Value "" -Encoding UTF8 -ErrorAction SilentlyContinue | Out-Null
 
 # Configura TLS 1.2 para downloads seguros
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-# Cores para logs
-$global:defaultColors = @{
-    'Info' = 'Cyan'
-    'Success' = 'Green'
-    'Warning' = 'Yellow'
-    'Error' = 'Red'
-    'Debug' = 'DarkGray'
-    'Verbose' = 'Gray'
-    'Critical' = 'Magenta' # Novo nível para erros graves
-}
+# Cores por nível de log. Nada neste script lê este global (o Write-Log usa a cor de Get-SupremoNiveisLog);
+# fica porque o Gui.ps1 ainda o lista entre as globais copiadas para os runspaces.
+$global:defaultColors = @{}
+foreach ($nivel in Get-SupremoNiveisLog) { $global:defaultColors[$nivel.Type] = $nivel.Cor }
+Remove-Variable nivel
 
-# Verifica privilégios administrativos
 if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     # Write-Host (não Write-Log): esta checagem roda no load, ANTES da definição de Write-Log.
     Write-Host "Este script precisa ser executado como Administrador. Feche e execute o PowerShell como Administrador." -ForegroundColor Red
@@ -169,17 +177,21 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 }
 
 # =========================================================================
-# 📦 FUNÇÕES DE UTILIDADE E AUXILIARES (FUNDAMENTAL: Write-Log)
+# 📦 BASE: caminhos, simulação e log (Write-Log é a função fundamental)
 # =========================================================================
-# 📝 Função de Log Personalizada 
 
-# Ajustada a função Write-Log para usar cores
-# region → FUNÇÕES DE LOGGING
+# region → BASE E LOGGING
 
 function Get-CmsPastaTecnologia {
     # Pasta compartilhada de Tecnologia (drivers e apps portáteis). Troque com a variável de ambiente CMS_TECNOLOGIA.
     if ($env:CMS_TECNOLOGIA) { return $env:CMS_TECNOLOGIA }
     return 'G:\Drives compartilhados\Tecnologia'
+}
+
+function Test-IsAdmin {
+    # Verdadeiro se a sessão atual é Administrador (usada pelas pré-checagens e por Initialize-AcessoRemoto).
+    $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
 function Test-ModoSimulacao {
@@ -191,23 +203,16 @@ function Test-ModoSimulacao {
 function Write-Log {
     param (
         [string]$Message,
-        [string]$Type = "Info" # Pode ser Info, Error, Success, Warning, Debug, Critical
+        [string]$Type = "Info" # Valores em Get-SupremoNiveisLog
     )
 
-    # Obter o nome do computador
-    $computerName = $env:COMPUTERNAME # ou [System.Environment]::MachineName
-
-    # Fonte única do caminho de log: $ScriptConfig.LogFilePath (antes ele ficava morto e este
-    # caminho era hardcoded em paralelo — duas verdades divergentes).
-    $logFilePath = if ($ScriptConfig -and $ScriptConfig.LogFilePath) { $ScriptConfig.LogFilePath } else { "C:\ScriptsLogs\$computerName-ScriptLog.log" }
+    $logFilePath = Get-SupremoLogAtual
     $logBaseDirectory = Split-Path $logFilePath -Parent
 
-    # Criar o diretório de log se ele não existir
     try {
         if (-not (Test-Path $logBaseDirectory)) {
             New-Item -Path $logBaseDirectory -ItemType Directory -Force | Out-Null
-            # CORREÇÃO #12 (auditoria): conceder permissão de escrita explícita ao usuário atual,
-            # evitando falha silenciosa de log por ACL herdada restritiva.
+            # Permissão de escrita explícita ao usuário atual: evita falha silenciosa de log por ACL herdada restritiva.
             try {
                 $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
                 $acl = Get-Acl $logBaseDirectory
@@ -220,35 +225,26 @@ function Write-Log {
             Write-Host "Diretório de log '$logBaseDirectory' criado." -ForegroundColor DarkGreen
         }
     } catch {
-        # Se falhar ao criar o diretório, logar isso no console (não há arquivo de log ainda)
         Write-Host "ERRO CRÍTICO: Não foi possível criar o diretório de log '$logBaseDirectory'. As mensagens serão apenas no console. Verifique se o script está rodando como Administrador e se há permissões de escrita. Erro: $($_.Exception.Message)" -ForegroundColor Red
-        # Definir logFilePath para nulo para evitar tentativas futuras de escrita no arquivo
         $logFilePath = $null
     }
 
-    # Mapear tipos de log para português
-    $tipoPortugues = switch ($Type.ToLower()) {
-        "info" { "INFORMAÇÃO" }
-        "error" { "ERRO" }
-        "success" { "SUCESSO" }
-        "warning" { "AVISO" }
-        "debug" { "DEPURAÇÃO" }
-        "critical" { "CRÍTICO" }
-        default { $Type.ToUpper() } # Caso um tipo desconhecido seja passado
-    }
+    $nivel = $null
+    foreach ($n in Get-SupremoNiveisLog) { if ($n.Type -eq $Type) { $nivel = $n; break } }
+    # Tipo desconhecido: usa o próprio texto em maiúsculas
+    $tipoPortugues = if ($nivel) { $nivel.Tag } else { $Type.ToUpper() }
 
-    # Conta erros para a Rotina Colégio saber se uma etapa falhou de verdade (não só se lançou exceção)
-    if ($tipoPortugues -eq 'ERRO' -or $tipoPortugues -eq 'CRÍTICO') { $script:ColegioErrosLog = [int]$script:ColegioErrosLog + 1 }
+    # Conta erros para a Rotina Colégio saber se uma etapa falhou de verdade (não só se lançou exceção).
+    # A regra de "o que é erro" vem da coluna Gui da tabela de níveis; tipo desconhecido vale pelo texto.
+    $ehErro = if ($nivel) { $nivel.Gui -eq 'erro' } else { $tipoPortugues -eq 'ERRO' -or $tipoPortugues -eq 'CRÍTICO' }
+    if ($ehErro) { $script:ColegioErrosLog = [int]$script:ColegioErrosLog + 1 }
 
-    # Formatar a data/hora para português (dd/MM/yyyy HH:mm:ss)
     $timestamp = (Get-Date).ToString("dd/MM/yyyy HH:mm:ss")
 
     $logEntry = "[$timestamp] [$tipoPortugues] $Message"
 
-    # Tenta escrever no arquivo de log, se o caminho for válido
     if ($null -ne $logFilePath) {
         try {
-            # Usar Stop para capturar o erro no catch
             Add-Content -Path $logFilePath -Value $logEntry -ErrorAction Stop
         } catch {
             # Se a escrita no arquivo falhar (ex: arquivo bloqueado ou permissão negada),
@@ -257,21 +253,9 @@ function Write-Log {
         }
     }
 
-    # Define as cores padrão para os tipos de mensagem no console
-    $defaultColors = @{
-        'Info' = 'Cyan';
-        'Success' = 'Green';
-        'Warning' = 'Yellow';
-        'Error' = 'Red';
-        'Debug' = 'DarkGray';
-        'Verbose' = 'Gray';
-        'Critical' = 'Magenta';
-    }
-
-    # Obtém a cor correspondente ao tipo da mensagem
-    # Usa 'Gray' como padrão se o tipo não for encontrado
-    $consoleColor = if ($defaultColors.ContainsKey($Type)) {
-        $defaultColors[$Type]
+    # Cor do console: a do nível; 'Gray' se o tipo não for encontrado
+    $consoleColor = if ($nivel) {
+        $nivel.Cor
     } elseif ($Type -as [System.ConsoleColor]) {
         # Chamadas legadas passam o nome da cor (Blue, Yellow, Green...) no lugar de -Type
         [System.ConsoleColor]$Type
@@ -279,7 +263,6 @@ function Write-Log {
         'Gray'
     }
 
-    # Imprime no console com a cor definida
     Write-Host $logEntry -ForegroundColor $consoleColor
 }
 
@@ -287,39 +270,8 @@ function Write-Log {
 
 # --- Funções Auxiliares de Interação ---
 
-function Suspend-Script {
-    Write-Log "Pressione ENTER para continuar..." -Type Info
-    do {
-        $key = [System.Console]::ReadKey($true)
-    } until ($key.Key -eq 'Enter')
-}
-
 function Show-SuccessMessage {
     Write-Log "✅ Tarefa concluída com sucesso!" -Type Success
-}
-
-function Test-RequiredFunctions {
-    param (
-        [string[]]$FunctionList
-    )
-    Write-Log "🔎 Verificando funções exigidas pelo script..." -Type Info
-    $allGood = $true
-
-    foreach ($func in $FunctionList) {
-        if (Get-Command $func -ErrorAction SilentlyContinue) {
-            Write-Log "✅ $func" -Type Success
-        } else {
-            Write-Log "❌ $func (não encontrada)" -Type Error
-            $allGood = $false
-        }
-    }
-
-    if (-not $allGood) {
-        Write-Log "`n❗ Algumas funções estão faltando. O script pode falhar!" -Type Warning 
-        # throw "Funções ausentes detectadas. Corrija antes de continuar."
-    } else {
-        Write-Log "`n✔️ Todas as funções estão disponíveis. Continuando execução..." -Type Info 
-    }
 }
 
 function Update-SystemErrorMessage {
@@ -340,7 +292,6 @@ function Update-SystemErrorMessage {
         "*The service has not been started.*" {
             $translated = "O serviço não foi iniciado."
         }
-        # Adicione mais traduções conforme identificar erros comuns no seu ambiente
     }
     return $translated
 }
@@ -349,35 +300,83 @@ function Update-SystemErrorMessage {
 
 #region → FUNÇÕES ORQUESTRADORAS
 
+function New-SupremoEtapa {
+    # Fábrica única de etapa (usada pelas sequências dos orquestradores e por Get-ColegioEtapas).
+    [CmdletBinding()]
+    param($Grupo, $Nome, [Parameter(Mandatory)]$Funcao, $Parametros = $null, [bool]$Rede = $false)
+    [pscustomobject]@{ Grupo = $Grupo; Nome = $Nome; Funcao = $Funcao; Parametros = $Parametros; PrecisaRede = $Rede }
+}
+
+function Get-SupremoSequencia {
+    # Lista ordenada de etapas de cada orquestrador (Invoke-*). Um item é o nome da função ou um
+    # hashtable @{ Funcao = ...; Parametros = @{...} } quando a função recebe parâmetros.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][ValidateSet('Cleanup', 'Bloatware', 'Diagnose', 'Tweaks', 'Network', 'AppsAndTools', 'Undo', 'UndoFinal')][string]$Nome)
+    $itens = switch ($Nome) {
+        # Clear-DeepSystemCleanup, Clear-Prefetch, Clear-PrintSpooler, Clear-TemporaryFiles, Clear-WUCache,
+        # Clear-WinSxS, Remove-WindowsOld e New-ChkDsk já rodam dentro de Grant-Cleanup (sem repetir aqui).
+        'Cleanup' { 'Clear-EmptyFilesAndFolders', 'Grant-Cleanup', 'Backup-Registry', 'Disable-SMBv1', 'Invoke-DISM-Scan', 'Invoke-SFC-Scan' }
+        'Bloatware' {
+            'Grant-PrivacyAndBloatwarePrevention', 'Remove-SystemBloatware', 'Disable-UnnecessaryServices',
+            'Disable-WindowsRecall', 'Remove-OneDrive-AndRestoreFolders', 'Remove-WindowsOld'
+        }
+        'Diagnose' { 'Invoke-All-DiagnosticsAdvanced', 'Show-DiskUsage', 'Show-SystemInfo', 'Test-Memory' }
+        # Rename-Notebook não entra: exige -NovoNome (use o menu manual).
+        'Tweaks' {
+            'Grant-GPORegistrySettings', 'Grant-UITweaks', 'Disable-ActionCenter-Notifications', 'Enable-ClassicContextMenu',
+            'Enable-ClipboardHistory', 'Enable-DarkTheme', 'Enable-OtherMicrosoftUpdates', 'Enable-PrivacyHardening',
+            'Enable-RestartAppsAfterReboot', 'Disable-SMBv1', 'Enable-Sudo', 'Enable-TaskbarEndTask', 'Enable-TaskbarSeconds',
+            'Enable-WindowsHardening', 'Enable-WindowsUpdateFast', 'Grant-ControlPanelTweaks', 'Grant-ExtraTweaks',
+            'Grant-HardenOfficeMacros', 'Grant-PrivacyTweaks',
+            @{ Funcao = 'Grant-WindowsUpdates'; Parametros = @{ Modo = 'Criticas' } },
+            @{ Funcao = 'New-FolderForced'; Parametros = @{ Path = 'C:\SCript' } },
+            'New-SystemRestorePoint', 'Optimize-ExplorerPerformance', 'Optimize-NetworkPerformance', 'Optimize-Volumes',
+            'Grant-SystemOptimizations', 'Set-OptimizedPowerPlan', 'Set-PerformanceTheme', 'Set-VisualPerformance'
+        }
+        'Network' {
+            'Add-WiFiNetwork', 'Clear-ARP', 'Clear-DNS', 'Clear-PrintSpooler', 'Disable-IPv6', 'Install-NetworkPrinters',
+            'Invoke-All-NetworkAdvanced', 'Set-DnsGoogleCloudflare', 'Show-NetworkInfo', 'Test-InternetSpeed'
+        }
+        'AppsAndTools' { 'Install-Applications', 'Update-PowerShell', 'Update-WindowsAndDrivers' }
+        'Undo' {
+            'Grant-ActionCenter-Notifications', 'Restore-ControlPanelTweaks', 'Restore-DefaultIPv6', 'Restore-DefaultUAC',
+            'Restore-OfficeMacros', 'Restore-OneDrive'
+        }
+        # Depois da restauração condicional do registro (feita em Invoke-Undo).
+        'UndoFinal' { 'Restore-VisualPerformanceDefault' }
+    }
+    foreach ($i in $itens) {
+        if ($i -is [hashtable]) { New-SupremoEtapa -Funcao $i.Funcao -Parametros $i.Parametros }
+        else { New-SupremoEtapa -Funcao $i }
+    }
+}
+
+function Invoke-SupremoSequencia {
+    # Executa cada etapa dentro do próprio try/catch: a falha de uma é registrada e a seguinte continua.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Nome)   # o nome é validado por Get-SupremoSequencia
+    foreach ($etapa in @(Get-SupremoSequencia -Nome $Nome)) {
+        $f = $etapa.Funcao
+        $parametros = if ($etapa.Parametros) { $etapa.Parametros } else { @{} }
+        try { & $f @parametros -ErrorAction Stop } catch { Write-Log "ERRO: Falha em ${f}: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
+    }
+}
+
 function Invoke-Cleanup {
     Write-Log "Iniciando o orquestrador de Limpeza e Manutenção Completa..." -Type Info
 
-    # Chame cada função dentro de seu próprio try/catch
-    # Clear-DeepSystemCleanup, Clear-Prefetch, Clear-PrintSpooler, Clear-TemporaryFiles, Clear-WUCache,
-    # Clear-WinSxS, Remove-WindowsOld e New-ChkDsk já rodam dentro de Grant-Cleanup (sem repetir aqui).
-    try { Clear-EmptyFilesAndFolders -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Clear-EmptyFilesAndFolders: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Grant-Cleanup -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-Cleanup: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Backup-Registry -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Backup-Registry: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Disable-SMBv1 -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Disable-SMBv1: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Invoke-DISM-Scan -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Invoke-DISM-Scan: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Invoke-SFC-Scan -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Invoke-SFC-Scan: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
+    Invoke-SupremoSequencia -Nome Cleanup
 
     Write-Log "Todas as rotinas de limpeza e manutenção foram concluídas pelo orquestrador." -Type Success
 
-    Show-CleanupReport   # #11: relatório de espaço liberado (usa a baseline do pré-flight)
-	Show-SuccessMessage
+    Show-CleanupReport   # relatório de espaço liberado (usa a baseline do pré-flight)
+    Show-SuccessMessage
 }
 
 function Invoke-Bloatware {
     Write-Log "Iniciando o orquestrador de Bloatwares..." -Type Info
 
-    try { Grant-PrivacyAndBloatwarePrevention -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-PrivacyAndBloatwarePrevention: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Remove-SystemBloatware -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Remove-SystemBloatware : $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Disable-UnnecessaryServices -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Disable-UnnecessaryServices: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Disable-WindowsRecall -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Disable-WindowsRecall: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    # Remove-SystemBloatware duplicado removido aqui (#6): já é chamado acima nesta mesma rotina.
-    try { Remove-OneDrive-AndRestoreFolders -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Remove-OneDrive-AndRestoreFolders: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Remove-WindowsOld -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Remove-WindowsOld: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error } # Duplicado, verificar
+    Invoke-SupremoSequencia -Nome Bloatware
 
     Write-Log "Todas as rotinas de bloatware foram concluídas pelo orquestrador." -Type Success
 
@@ -387,10 +386,7 @@ function Invoke-Bloatware {
 function Invoke-Diagnose {
     Write-Log "Iniciando o orquestrador de Diagnósticos..." -Type Info
 
-    try { Invoke-All-DiagnosticsAdvanced -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Invoke-All-DiagnosticsAdvanced: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Show-DiskUsage -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Show-DiskUsage: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Show-SystemInfo -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Show-SystemInfo: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Test-Memory -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Test-Memory: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
+    Invoke-SupremoSequencia -Nome Diagnose
 
     Write-Log "Todas as rotinas de diagnósticos foram concluídas pelo orquestrador." -Type Success
 
@@ -400,37 +396,7 @@ function Invoke-Diagnose {
 function Invoke-Tweaks {
     Write-Log "Iniciando o orquestrador de Tweaks..." -Type Info
 
-    try { Grant-GPORegistrySettings -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-GPORegistrySettings: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Grant-UITweaks -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-UITweaks: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Disable-ActionCenter-Notifications -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Disable-ActionCenter-Notifications: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-ClassicContextMenu -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-ClassicContextMenu: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-ClipboardHistory -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-ClipboardHistory: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-DarkTheme -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-DarkTheme: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-OtherMicrosoftUpdates -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-OtherMicrosoftUpdates: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-PrivacyHardening -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-PrivacyHardening: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-RestartAppsAfterReboot -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-RestartAppsAfterReboot: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Disable-SMBv1 -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Disable-SMBv1: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error } # (era Enable-SMBv1, que sem o switch desativava; agora Enable-SMBv1 habilita de fato)
-    try { Enable-Sudo -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-Sudo: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-TaskbarEndTask -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-TaskbarEndTask: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-TaskbarSeconds -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-TaskbarSeconds: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-WindowsHardening -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-WindowsHardening: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Enable-WindowsUpdateFast -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Enable-WindowsUpdateFast: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Grant-ControlPanelTweaks -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-ControlPanelTweaks: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Grant-ExtraTweaks -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-ExtraTweaks: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Grant-HardenOfficeMacros -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-HardenOfficeMacros: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Grant-PrivacyTweaks -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-PrivacyTweaks: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Grant-WindowsUpdates -Modo Criticas -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-WindowsUpdates: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { New-FolderForced -Path "C:\SCript" -ErrorAction Stop } catch { Write-Log "ERRO: Falha em New-FolderForced: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { New-SystemRestorePoint -ErrorAction Stop } catch { Write-Log "ERRO: Falha em New-SystemRestorePoint: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Optimize-ExplorerPerformance -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Optimize-ExplorerPerformance: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Optimize-NetworkPerformance -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Optimize-NetworkPerformance: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Optimize-Volumes -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Optimize-Volumes: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Grant-SystemOptimizations -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-SystemOptimizations: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    # Rename-Notebook não é chamado aqui: exige -NovoNome (use o menu manual).
-    try { Set-OptimizedPowerPlan -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Set-OptimizedPowerPlan: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Set-PerformanceTheme -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Set-PerformanceTheme: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Set-VisualPerformance -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Set-VisualPerformance: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    # Show-AutoLoginMenu não é chamado aqui (interativo, grava senha no registro): fica só no menu manual.
+    Invoke-SupremoSequencia -Nome Tweaks
 
     Write-Log "Todas as rotinas de tweaks foram concluídas pelo orquestrador." -Type Success
 
@@ -440,30 +406,18 @@ function Invoke-Tweaks {
 function Invoke-NetworkUtilities {
     Write-Log "Iniciando o orquestrador de Redes..." -Type Info
 
-    try { Add-WiFiNetwork -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Add-WiFiNetwork: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Clear-ARP -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Clear-ARP: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Clear-DNS -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Clear-DNS: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Clear-PrintSpooler -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Clear-PrintSpooler: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error } # Duplicado, verificar
-    try { Disable-IPv6 -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Disable-IPv6: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Install-NetworkPrinters -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Install-NetworkPrinters: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Invoke-All-NetworkAdvanced -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Invoke-All-NetworkAdvanced: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Set-DnsGoogleCloudflare -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Set-DnsGoogleCloudflare: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Show-NetworkInfo -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Show-NetworkInfo: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Test-InternetSpeed -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Test-InternetSpeed: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
+    Invoke-SupremoSequencia -Nome Network
 
     Write-Log "Todas as rotinas de redes foram concluídas pelo orquestrador." -Type Success
 
     Show-SuccessMessage
 }
 
-# IMPLEMENTAÇÃO (antes era função-fantasma, chamada em Show-AppsMenu 'Z' mas nunca definida).
 # Orquestrador da categoria "Instalação e Ferramentas", no mesmo padrão dos demais Invoke-*.
 function Invoke-AppsAndTools {
     Write-Log "Iniciando o orquestrador de Instalação e Ferramentas..." -Type Info
 
-    try { Install-Applications -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Install-Applications: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Update-PowerShell -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Update-PowerShell: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Update-WindowsAndDrivers -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Update-WindowsAndDrivers: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
+    Invoke-SupremoSequencia -Nome AppsAndTools
 
     Write-Log "Todas as rotinas de instalação e ferramentas foram concluídas pelo orquestrador." -Type Success
 
@@ -475,12 +429,7 @@ function Invoke-Undo {
     param([string]$BkpPath)
     Write-Log "Iniciando o orquestrador de Restauração..." -Type Info
 
-    try { Grant-ActionCenter-Notifications -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Grant-ActionCenter-Notifications: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Restore-ControlPanelTweaks -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Restore-ControlPanelTweaks: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Restore-DefaultIPv6 -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Restore-DefaultIPv6: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Restore-DefaultUAC -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Restore-DefaultUAC: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Restore-OfficeMacros -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Restore-OfficeMacros: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
-    try { Restore-OneDrive -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Restore-OneDrive: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
+    Invoke-SupremoSequencia -Nome Undo
     if ($BkpPath -and (Test-Path -LiteralPath $BkpPath)) {
         try {
             Restore-Registry -BkpPath $BkpPath -ErrorAction Stop
@@ -491,7 +440,7 @@ function Invoke-Undo {
     } else {
         Write-Log "Restauração do registro ignorada: nenhum caminho de backup informado (-BkpPath)." -Type Info
     }
-    try { Restore-VisualPerformanceDefault -ErrorAction Stop } catch { Write-Log "ERRO: Falha em Restore-VisualPerformanceDefault: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error }
+    Invoke-SupremoSequencia -Nome UndoFinal
 
     Write-Log "Orquestrador de restauração finalizado (consulte as linhas acima para o que foi desfeito ou ignorado)." -Type Success
 
@@ -549,49 +498,43 @@ function Get-ColegioEtapas {
     [CmdletBinding()]
     param([switch]$Wifi, [switch]$Apps, [switch]$Personalizacao)
     $lista = New-Object System.Collections.Generic.List[object]
-    $novo = {
-        param($Grupo, $Nome, $Funcao, $Parametros = $null, [bool]$Rede = $false)
-        [pscustomobject]@{ Grupo = $Grupo; Nome = $Nome; Funcao = $Funcao; Args = $Parametros; PrecisaRede = $Rede }
-    }
-    $lista.Add((& $novo 'Segurança' 'Ponto de restauração' 'New-SystemRestorePoint'))
-    $lista.Add((& $novo 'Segurança' 'Backup do registro' 'Backup-Registry'))
-    if ($Wifi) { $lista.Add((& $novo 'Rede' 'Wi-Fi VemProMundo - Adm' 'Add-WiFiNetwork')) }
-    $lista.Add((& $novo 'Atualizações' 'Outros produtos Microsoft' 'Enable-OtherMicrosoftUpdates'))
-    $lista.Add((& $novo 'Atualizações' 'Windows Update acelerado' 'Enable-WindowsUpdateFast'))
-    $lista.Add((& $novo 'Atualizações' 'Atualizações críticas do Windows' 'Grant-WindowsUpdates' @{ Modo = 'Criticas' } $true))
-    if ($Apps) { $lista.Add((& $novo 'Apps' 'Instalar aplicativos' 'Install-Applications' $null $true)) }
-    $lista.Add((& $novo 'Remoções' 'OneDrive' 'Remove-OneDrive-AndRestoreFolders'))
-    $lista.Add((& $novo 'Remoções' 'Bloatware padrão' 'Remove-SystemBloatware'))
-    $lista.Add((& $novo 'Remoções' 'Windows Recall' 'Disable-WindowsRecall'))
-    # Privacidade: função consolidada, quando existir; senão a antiga equivalente
-    $privacidade = if (Get-Command Set-PrivacyBaseline -CommandType Function -ErrorAction SilentlyContinue) { 'Set-PrivacyBaseline' } else { 'Enable-PrivacyHardening' }
-    $lista.Add((& $novo 'Privacidade e segurança' 'Privacidade' $privacidade))
-    $lista.Add((& $novo 'Privacidade e segurança' 'Notificações da Central de Ações' 'Disable-ActionCenter-Notifications'))
-    $lista.Add((& $novo 'Privacidade e segurança' 'IPv6' 'Disable-IPv6'))
-    $lista.Add((& $novo 'Privacidade e segurança' 'Serviços desnecessários' 'Disable-UnnecessaryServices'))
-    $lista.Add((& $novo 'Privacidade e segurança' 'SMBv1' 'Disable-SMBv1'))
-    $lista.Add((& $novo 'Privacidade e segurança' 'Reforço do Windows' 'Enable-WindowsHardening'))
-    $lista.Add((& $novo 'Privacidade e segurança' 'GPO e registro' 'Grant-GPORegistrySettings'))
-    $lista.Add((& $novo 'Ajustes' 'Painel de controle' 'Grant-ControlPanelTweaks'))
-    $lista.Add((& $novo 'Ajustes' 'Interface' 'Grant-UITweaks'))
-    $lista.Add((& $novo 'Ajustes' 'Otimizações do sistema' 'Grant-SystemOptimizations'))
-    $lista.Add((& $novo 'Ajustes' 'Explorer' 'Optimize-ExplorerPerformance'))
-    $lista.Add((& $novo 'Ajustes' 'Desempenho de rede' 'Optimize-NetworkPerformance'))
-    $lista.Add((& $novo 'Ajustes' 'Plano de energia' 'Set-OptimizedPowerPlan'))
-    $lista.Add((& $novo 'Ajustes' 'Efeitos visuais' 'Set-VisualPerformance'))
-    $lista.Add((& $novo 'Ajustes' 'Tema de desempenho' 'Set-PerformanceTheme'))
-    $lista.Add((& $novo 'Ajustes' 'Reabrir apps após reiniciar' 'Enable-RestartAppsAfterReboot'))
+    $lista.Add((New-SupremoEtapa 'Segurança' 'Ponto de restauração' 'New-SystemRestorePoint'))
+    $lista.Add((New-SupremoEtapa 'Segurança' 'Backup do registro' 'Backup-Registry'))
+    if ($Wifi) { $lista.Add((New-SupremoEtapa 'Rede' 'Wi-Fi VemProMundo - Adm' 'Add-WiFiNetwork')) }
+    $lista.Add((New-SupremoEtapa 'Atualizações' 'Outros produtos Microsoft' 'Enable-OtherMicrosoftUpdates'))
+    $lista.Add((New-SupremoEtapa 'Atualizações' 'Windows Update acelerado' 'Enable-WindowsUpdateFast'))
+    $lista.Add((New-SupremoEtapa 'Atualizações' 'Atualizações críticas do Windows' 'Grant-WindowsUpdates' @{ Modo = 'Criticas' } $true))
+    if ($Apps) { $lista.Add((New-SupremoEtapa 'Apps' 'Instalar aplicativos' 'Install-Applications' $null $true)) }
+    $lista.Add((New-SupremoEtapa 'Remoções' 'OneDrive' 'Remove-OneDrive-AndRestoreFolders'))
+    $lista.Add((New-SupremoEtapa 'Remoções' 'Bloatware padrão' 'Remove-SystemBloatware'))
+    $lista.Add((New-SupremoEtapa 'Remoções' 'Windows Recall' 'Disable-WindowsRecall'))
+    $lista.Add((New-SupremoEtapa 'Privacidade e segurança' 'Privacidade' 'Set-PrivacyBaseline'))
+    $lista.Add((New-SupremoEtapa 'Privacidade e segurança' 'Notificações da Central de Ações' 'Disable-ActionCenter-Notifications'))
+    $lista.Add((New-SupremoEtapa 'Privacidade e segurança' 'IPv6' 'Disable-IPv6'))
+    $lista.Add((New-SupremoEtapa 'Privacidade e segurança' 'Serviços desnecessários' 'Disable-UnnecessaryServices'))
+    $lista.Add((New-SupremoEtapa 'Privacidade e segurança' 'SMBv1' 'Disable-SMBv1'))
+    $lista.Add((New-SupremoEtapa 'Privacidade e segurança' 'Reforço do Windows' 'Enable-WindowsHardening'))
+    $lista.Add((New-SupremoEtapa 'Privacidade e segurança' 'GPO e registro' 'Grant-GPORegistrySettings'))
+    $lista.Add((New-SupremoEtapa 'Ajustes' 'Painel de controle' 'Grant-ControlPanelTweaks'))
+    $lista.Add((New-SupremoEtapa 'Ajustes' 'Interface' 'Grant-UITweaks'))
+    $lista.Add((New-SupremoEtapa 'Ajustes' 'Otimizações do sistema' 'Grant-SystemOptimizations'))
+    $lista.Add((New-SupremoEtapa 'Ajustes' 'Explorer' 'Optimize-ExplorerPerformance'))
+    $lista.Add((New-SupremoEtapa 'Ajustes' 'Desempenho de rede' 'Optimize-NetworkPerformance'))
+    $lista.Add((New-SupremoEtapa 'Ajustes' 'Plano de energia' 'Set-OptimizedPowerPlan'))
+    $lista.Add((New-SupremoEtapa 'Ajustes' 'Efeitos visuais' 'Set-VisualPerformance'))
+    $lista.Add((New-SupremoEtapa 'Ajustes' 'Tema de desempenho' 'Set-PerformanceTheme'))
+    $lista.Add((New-SupremoEtapa 'Ajustes' 'Reabrir apps após reiniciar' 'Enable-RestartAppsAfterReboot'))
     if ($Personalizacao) {
-        $lista.Add((& $novo 'Personalização' 'Menu de contexto clássico' 'Enable-ClassicContextMenu'))
-        $lista.Add((& $novo 'Personalização' 'Histórico da área de transferência' 'Enable-ClipboardHistory'))
-        $lista.Add((& $novo 'Personalização' 'Tema escuro' 'Enable-DarkTheme'))
-        $lista.Add((& $novo 'Personalização' 'sudo do Windows' 'Enable-Sudo'))
-        $lista.Add((& $novo 'Personalização' 'Finalizar tarefa na barra' 'Enable-TaskbarEndTask'))
-        $lista.Add((& $novo 'Personalização' 'Segundos no relógio' 'Enable-TaskbarSeconds'))
+        $lista.Add((New-SupremoEtapa 'Personalização' 'Menu de contexto clássico' 'Enable-ClassicContextMenu'))
+        $lista.Add((New-SupremoEtapa 'Personalização' 'Histórico da área de transferência' 'Enable-ClipboardHistory'))
+        $lista.Add((New-SupremoEtapa 'Personalização' 'Tema escuro' 'Enable-DarkTheme'))
+        $lista.Add((New-SupremoEtapa 'Personalização' 'sudo do Windows' 'Enable-Sudo'))
+        $lista.Add((New-SupremoEtapa 'Personalização' 'Finalizar tarefa na barra' 'Enable-TaskbarEndTask'))
+        $lista.Add((New-SupremoEtapa 'Personalização' 'Segundos no relógio' 'Enable-TaskbarSeconds'))
     }
-    $lista.Add((& $novo 'Limpeza' 'Arquivos e pastas vazios' 'Clear-EmptyFilesAndFolders'))
-    $lista.Add((& $novo 'Limpeza' 'Limpeza completa' 'Grant-Cleanup'))
-    $lista.Add((& $novo 'Relatório' 'Informações de rede' 'Show-NetworkInfo'))
+    $lista.Add((New-SupremoEtapa 'Limpeza' 'Arquivos e pastas vazios' 'Clear-EmptyFilesAndFolders'))
+    $lista.Add((New-SupremoEtapa 'Limpeza' 'Limpeza completa' 'Grant-Cleanup'))
+    $lista.Add((New-SupremoEtapa 'Relatório' 'Informações de rede' 'Show-NetworkInfo'))
     return $lista.ToArray()
 }
 
@@ -639,7 +582,7 @@ function Invoke-RotinaEtapas {
             $resultados += $r; continue
         }
         $splat = @{}
-        if ($e.Args) { foreach ($k in $e.Args.Keys) { $splat[$k] = $e.Args[$k] } }
+        if ($e.Parametros) { foreach ($k in $e.Parametros.Keys) { $splat[$k] = $e.Parametros[$k] } }
         if ($simulacao) {
             if ($cmd.Parameters.ContainsKey('WhatIf')) { $splat['WhatIf'] = $true }
             else {
@@ -702,8 +645,7 @@ function Invoke-Colegio {
     if ($pre.ReinicioPendente -or $resultados.Count -gt 0) {
         Write-Log "Reinicie o computador quando possível para concluir as alterações (a rotina não reinicia sozinha)." -Type Info
     }
-    $logCaminho = if ($ScriptConfig -and $ScriptConfig.LogFilePath) { $ScriptConfig.LogFilePath } else { "C:\ScriptsLogs\$env:COMPUTERNAME-ScriptLog.log" }
-    Write-Log "Log completo em: $logCaminho" -Type Info
+    Write-Log "Log completo em: $(Get-SupremoLogAtual)" -Type Info
     if ($falhas -eq 0) { Write-Log "Todas as etapas da Rotina Colégio concluíram sem falhas." -Type Success; Show-SuccessMessage }
     else { Write-Log "A Rotina Colégio terminou com $falhas etapa(s) com falha. Veja o resumo acima." -Type Warning }
 }
@@ -983,7 +925,9 @@ function Remove-DuplicateFiles {
     $protectedNames = @('desktop.ini', 'thumbs.db', '.gitkeep', '.keep', '.placeholder', 'ntuser.dat', 'iconcache.db')
     $activity = "Busca de Arquivos Duplicados"
     $ts = Get-Date -Format 'yyyyMMdd_HHmmss'
-    $relatoriosDir = "C:\ScriptsLogs\Duplicatas_$ts"
+    $relatoriosDir = Join-Path (Get-SupremoPastaLogs) "Duplicatas_$ts"
+    # Qualquer caminho que contenha \<nome da pasta de logs>\ (em qualquer unidade) é ignorado na busca.
+    $regexPastaLogs = [regex]::Escape('\' + (Split-Path (Get-SupremoPastaLogs) -Leaf) + '\')
 
     $pastasValidas = @($Path | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique)
     if ($pastasValidas.Count -eq 0) {
@@ -1004,7 +948,7 @@ function Remove-DuplicateFiles {
                 if ($f.Length -lt $minBytes) { return }
                 if ($f.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return }
                 if ($protectedNames -contains $f.Name.ToLower()) { return }
-                if ($f.FullName -match '\\ScriptsLogs\\') { return }  # nunca reprocessa os proprios relatorios/backups
+                if ($f.FullName -match $regexPastaLogs) { return }  # nunca reprocessa os proprios relatorios/backups
                 if ($filtraPorTipo) {
                     $bate = $false
                     foreach ($padrao in $TiposArquivo) { if ($f.Name -like $padrao) { $bate = $true; break } }
@@ -1307,11 +1251,8 @@ function Convert-IvmsCctvVideos {
 
             if ($PSCmdlet.ShouldProcess($origem, "converter para '$destino'")) {
                 if (-not (Test-ModoSimulacao)) {
-                    # NOVO: log de "iniciando" ANTES de chamar o ffmpeg -- na GUI o andamento
-                    # é mostrado via tail do arquivo de log (Write-Progress não aparece lá),
-                    # entao sem essa linha a tela ficava muda durante a conversao de cada
-                    # arquivo (que pode demorar), só reportando no final. Com ela, cada
-                    # arquivo aparece no log assim que comeca a ser processado.
+                    # Na GUI o andamento vem do tail do arquivo de log (Write-Progress não aparece lá):
+                    # sem esta linha antes do ffmpeg a tela fica muda durante cada conversão.
                     Write-Log "Convertendo ($i/$total): '$nomeArquivo'..." -Type Info
                     # Comando base validado manualmente pelo Regnon: remux + correção de
                     # SAR (hevc_metadata) + tag hvc1 + audio AAC 64k/16kHz + faststart.
@@ -1523,7 +1464,7 @@ function Compress-Videos {
             }
 
             if ($PSCmdlet.ShouldProcess($origem, "comprimir para '$destino'")) {
-                if (-not $WhatIf) {
+                if (-not (Test-ModoSimulacao)) {
                     if (-not (Test-Path -LiteralPath $pastaDestino)) {
                         New-Item -ItemType Directory -Path $pastaDestino -Force -ErrorAction Stop | Out-Null
                     }
@@ -1898,9 +1839,7 @@ function Invoke-CamFix {
 
 function Clear-WUCache {
     [CmdletBinding(SupportsShouldProcess = $true)]
-    param(
-
-    )
+    param()
     Write-Log "Iniciando limpeza de cache do Windows Update..." -Type Info
     $activity = "Limpeza de Cache do Windows Update"
     $currentStep = 1
@@ -1911,8 +1850,7 @@ function Clear-WUCache {
             Grant-WriteProgress -Activity $activity -Status "Parando serviço 'wuauserv'..." -PercentComplete (($currentStep / $totalSteps) * 100)
             Write-Log "Parando serviço 'wuauserv'..." -Type Info
             if (-not (Test-ModoSimulacao)) {
-                # CORREÇÃO #9 (auditoria): -ErrorAction Stop para que uma falha real
-                # ao parar o serviço seja capturada pelo catch (antes era silenciosa).
+                # -ErrorAction Stop: falha real ao parar o serviço cai no catch em vez de passar em silêncio.
                 Stop-Service wuauserv -Force -ErrorAction Stop
             } else {
                 Write-Log "Modo WhatIf: Serviço 'wuauserv' seria parado." -Type Debug
@@ -1922,8 +1860,7 @@ function Clear-WUCache {
             Grant-WriteProgress -Activity $activity -Status "Removendo conteúdo de 'SoftwareDistribution\Download'..." -PercentComplete (($currentStep / $totalSteps) * 100)
             Write-Log "Removendo conteúdo de '$env:SystemRoot\SoftwareDistribution\Download\'..." -Type Info
             if (-not (Test-ModoSimulacao)) {
-                # CORREÇÃO #9: -ErrorAction Stop — se a pasta estiver bloqueada, o erro
-                # é registrado em vez de deixar o WU num estado inconsistente sem aviso.
+                # -ErrorAction Stop: pasta bloqueada é registrada, não deixa o WU inconsistente sem aviso.
                 Remove-Item "$env:SystemRoot\SoftwareDistribution\Download\*" -Recurse -Force -ErrorAction Stop
             } else {
                 Write-Log "Modo WhatIf: Conteúdo de 'SoftwareDistribution\Download' seria removido." -Type Debug
@@ -1943,8 +1880,7 @@ function Clear-WUCache {
             Write-Log "ERRO ao limpar cache do Windows Update: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error
             Write-Log "Detalhes do Erro: $($_.Exception.ToString())" -Type Error
         } finally {
-            # CORREÇÃO #9: garantir que o serviço wuauserv seja SEMPRE religado, mesmo que
-            # a remoção acima tenha falhado (evita deixar o Windows Update parado/quebrado).
+            # O wuauserv é sempre religado, mesmo se a remoção acima falhou (não deixa o Windows Update parado).
             if (-not (Test-ModoSimulacao)) {
                 try { if ((Get-Service wuauserv -ErrorAction SilentlyContinue).Status -ne 'Running') { Start-Service wuauserv -ErrorAction SilentlyContinue } } catch {}
             }
@@ -1955,9 +1891,7 @@ function Clear-WUCache {
 
 function Optimize-Volumes {
     [CmdletBinding(SupportsShouldProcess = $true)]
-    param(
-
-    )
+    param()
     Write-Log "Iniciando otimização de volumes (desfragmentação/retrim)..." -Type Info
     $activity = "Otimização de Volumes"
     $volumes = @(Get-Volume | Where-Object { $_.DriveType -eq 'Fixed' -and $_.DriveLetter })
@@ -2016,8 +1950,7 @@ function Optimize-Volumes {
 
 function Clear-WinSxS {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
-    param(
-    )
+    param()
     Write-Log "Iniciando limpeza de WinSxS (Limpeza de Componentes com ResetBase)..." -Type Info
     $activity = "Limpeza de WinSxS"
     if ($PSCmdlet.ShouldProcess("WinSxS", "limpar")) {
@@ -2028,7 +1961,6 @@ function Clear-WinSxS {
                 # O comando DISM não fornece feedback de progresso nativo fácil para Grant-WriteProgress
                 # mas o Out-Null evita que sua saída polua o console.
                 $process = Start-Process -FilePath "Dism.exe" -ArgumentList "/online /Cleanup-Image /StartComponentCleanup /ResetBase" -WindowStyle Hidden -Wait -PassThru
-                $process.WaitForExit()
                 if ($process.ExitCode -ne 0) {
                     throw "Comando DISM falhou com código de saída $($process.ExitCode)."
                 }
@@ -2048,8 +1980,7 @@ function Clear-WinSxS {
 
 function New-ChkDsk {
     [CmdletBinding(SupportsShouldProcess = $true)]
-    param(
-    )
+    param()
     Write-Log "Agendando verificação de disco no próximo reinício para o disco do sistema ($env:SystemDrive)..." -Type Info
     $activity = "Agendamento de ChkDsk"
     if ($PSCmdlet.ShouldProcess("chkdsk no próximo reinício", "agendar")) {
@@ -2089,8 +2020,7 @@ function New-ChkDsk {
 
 function Remove-WindowsOld {
     [CmdletBinding(SupportsShouldProcess = $true)]
-    param(
-    )
+    param()
     Write-Log "Iniciando remoção da pasta Windows.old..." -Type Info
     $activity = "Remoção de Windows.old"
     if ($PSCmdlet.ShouldProcess("pasta Windows.old", "remover")) {
@@ -2132,7 +2062,7 @@ function Clear-DeepSystemCleanup {
     $totalSteps = 2
     if ($PSCmdlet.ShouldProcess("limpeza profunda do sistema", "executar")) {
         try {
-            # REMOVIDO: A limpeza do cache de update já é tratada por Clear-WUCache. Não duplicar aqui.
+            # O cache do Windows Update é limpo por Clear-WUCache; não duplicar aqui.
             Grant-WriteProgress -Activity $activity -Status "Removendo arquivos de log antigos e não essenciais..." -PercentComplete (($currentStep / $totalSteps) * 100)
             Write-Log "Removendo arquivos de log antigos e não essenciais (ex: logs de INF, CBS) - isso pode demorar um pouco..." -Type Info # Aviso adicional
             $logPaths = @(
@@ -2239,7 +2169,6 @@ function Clear-PrintSpooler {
                 Get-ChildItem -Path "$env:SystemRoot\System32\spool\PRINTERS\*" -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
                     try {
                         Remove-Item $_.FullName -Force -ErrorAction Stop
-                        # Write-Log "Removido: $($_.FullName)" -Type Debug # Habilitar para depuração detalhada
                     } catch {
                         Write-Log "AVISO: Não foi possível remover '$($_.FullName)': $($_.Exception.Message)" -Type Warning
                     }
@@ -2296,7 +2225,6 @@ function Clear-Prefetch {
                     Get-ChildItem -Path "$prefetchPath\*" -File -Exclude "Layout.ini" -ErrorAction SilentlyContinue | ForEach-Object {
                         try {
                             Remove-Item $_.FullName -Force -ErrorAction Stop
-                            # Write-Log "Removido: $($_.FullName)" -Type Debug # Habilitar para depuração detalhada
                         } catch {
                             Write-Log "AVISO: Não foi possível remover '$($_.FullName)': $($_.Exception.Message)" -Type Warning
                         }
@@ -2305,7 +2233,6 @@ function Clear-Prefetch {
                     Get-ChildItem -Path "$prefetchPath\*" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
                         try {
                             Remove-Item $_.FullName -Force -Recurse -ErrorAction Stop
-                            # Write-Log "Removida pasta: $($_.FullName)" -Type Debug # Habilitar para depuração detalhada
                         } catch {
                             Write-Log "AVISO: Não foi possível remover pasta '$($_.FullName)': $($_.Exception.Message)" -Type Warning
                         }
@@ -2349,7 +2276,7 @@ function Grant-WindowsUpdates {
                 } catch {
                     Write-Log "ERRO: Não foi possível instalar o módulo PSWindowsUpdate: $($_.Exception.Message)" -Type Error
                     Write-Log "As atualizações não poderão ser gerenciadas automaticamente." -Type Error
-                    return # Sai da função se a instalação falhar
+                    return
                 }
             } else {
                 Write-Log "Módulo PSWindowsUpdate já está instalado." -Type Info
@@ -2397,62 +2324,36 @@ function Grant-WindowsUpdates {
 
 function Grant-Cleanup {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Executando rotinas de limpeza do sistema (agrupadas)..." -Type Info
     $activity = "Rotinas de Limpeza e Otimização"
-    $totalFunctions = 11 # Número total de funções chamadas (excluindo Grant-WindowsUpdates se for interativa)
-    $completedFunctions = 0
+
+    # Passos em ordem (o percentual é posição/total). Todos recebem o -WhatIf do chamador;
+    # o Clear-WinSxS (ConfirmImpact High) ainda leva -Confirm:$false.
+    $passos = @(
+        @{ Status = "Limpeza de cache ARP...";                          Comando = 'Clear-ARP' }
+        @{ Status = "Limpeza de cache DNS...";                          Comando = 'Clear-DNS' }
+        @{ Status = "Limpeza de Prefetch...";                           Comando = 'Clear-Prefetch' }
+        @{ Status = "Limpeza do spooler de impressão...";               Comando = 'Clear-PrintSpooler' }
+        @{ Status = "Limpeza de arquivos temporários...";               Comando = 'Clear-TemporaryFiles' }
+        @{ Status = "Limpeza do cache do Windows Update...";            Comando = 'Clear-WUCache' }
+        @{ Status = "Limpeza do WinSxS...";                             Comando = 'Clear-WinSxS'; Extra = @{ Confirm = $false } }
+        @{ Status = "Limpeza profunda do sistema (logs, etc.)...";      Comando = 'Clear-DeepSystemCleanup' }
+        @{ Status = "Verificando/removendo Windows.old...";             Comando = 'Remove-WindowsOld' }
+        @{ Status = "Agendando ChkDsk para o próximo reboot...";        Comando = 'New-ChkDsk' }
+        @{ Status = "Otimizando volumes do disco...";                   Comando = 'Optimize-Volumes' }
+    )
 
     if ($PSCmdlet.ShouldProcess("rotinas de limpeza agrupadas", "executar")) {
         try {
-            # Chamada das funções menores (propagando $WhatIfPreference, para o -WhatIf do chamador valer)
-            # Acompanhe o progresso geral
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Limpeza de cache ARP..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Clear-ARP -WhatIf:$WhatIfPreference
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Limpeza de cache DNS..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Clear-DNS -WhatIf:$WhatIfPreference
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Limpeza de Prefetch..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Clear-Prefetch -WhatIf:$WhatIfPreference
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Limpeza do spooler de impressão..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Clear-PrintSpooler -WhatIf:$WhatIfPreference
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Limpeza de arquivos temporários..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Clear-TemporaryFiles -WhatIf:$WhatIfPreference
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Limpeza do cache do Windows Update..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Clear-WUCache -WhatIf:$WhatIfPreference
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Limpeza do WinSxS..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Clear-WinSxS -WhatIf:$WhatIfPreference -Confirm:$false
-
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Limpeza profunda do sistema (logs, etc.)..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Clear-DeepSystemCleanup -WhatIf:$WhatIfPreference
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Verificando/removendo Windows.old..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Remove-WindowsOld -WhatIf:$WhatIfPreference
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Agendando ChkDsk para o próximo reboot..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            New-ChkDsk -WhatIf:$WhatIfPreference
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Otimizando volumes do disco..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Optimize-Volumes -WhatIf:$WhatIfPreference
+            $concluidos = 0
+            foreach ($passo in $passos) {
+                $concluidos++
+                Grant-WriteProgress -Activity $activity -Status $passo.Status -PercentComplete (($concluidos / $passos.Count) * 100)
+                $parametros = @{ WhatIf = $WhatIfPreference }
+                if ($passo.Extra) { $parametros += $passo.Extra }
+                & $passo.Comando @parametros
+            }
 
             Write-Log "Todas as rotinas de limpeza e otimização foram concluídas." -Type Success
         } catch {
@@ -2470,9 +2371,7 @@ function Grant-Cleanup {
 
 function Enable-ClassicContextMenu {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Restaurando menu de contexto clássico (Windows 11)..." -Type Info
     $activity = "Habilitar Menu de Contexto Clássico"
 
@@ -2507,9 +2406,7 @@ function Disable-WindowsRecall {
         uma funcionalidade de gravação de tela e atividades.
     #>
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Iniciando desativação do Windows Recall." -Type Info
     $activity = "Desativação do Windows Recall"
 
@@ -2637,7 +2534,6 @@ function Remove-SystemBloatware {
             "Outlook", # Novo Outlook para Windows (UWP)
             "Solitaire Collection",
             "Xbox" # Diversos apps Xbox
-            # Adicione outros apps que você queira desinstalar especificamente via Winget ou AppX se não forem pegos pelos padrões genéricos
         ),
         # Se True, tenta remover o OneDrive completamente.
         [Parameter(Mandatory=$false)]
@@ -2659,7 +2555,7 @@ function Remove-SystemBloatware {
     Write-Log "Iniciando processo de remoção de bloatware do sistema unificado..." -Type Info
     $activity = "Remoção de Bloatware do Sistema"
     $overallStep = 1
-    $totalOverallSteps = 5 # Contabilizando as grandes seções: Processos, OneDrive, AppX, Específicos/Copilot/Recall, Tarefas, Pins
+    $totalOverallSteps = 5 # Seções (6): Processos, OneDrive, AppX, Específicos/Recall, Tarefas e Pins; ATENÇÃO: a seção 6 (pins) chama o progresso com 6/5 = 120%, que o Write-Progress recusa; defeito conhecido, pendente de decisão
 
 
     # Devolve $true se o NOME do pacote está protegido pela whitelist (comparação por nome, com curinga).
@@ -2671,8 +2567,8 @@ function Remove-SystemBloatware {
 
     if ($PSCmdlet.ShouldProcess("bloatware do sistema", "remover")) {
         try {
-            # --- SEÇÃO 1: Encerrar Processos de Bloatware (Lógica de Stop-BloatwareProcesses) ---
-            Safe-WriteProgress -Activity $activity -Status "Encerrando processos dispensáveis em segundo plano..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
+            # --- SEÇÃO 1: Encerrar Processos de Bloatware ---
+            Grant-WriteProgress -Activity $activity -Status "Encerrando processos dispensáveis em segundo plano..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
             Write-Log "Encerrando processos dispensáveis em segundo plano..." -Type Info
             $processesToStop = @(
                 "OneDrive",
@@ -2712,9 +2608,9 @@ function Remove-SystemBloatware {
             Write-Log "Encerramento de processos dispensáveis concluído." -Type Success
             $overallStep++
 
-            # --- SEÇÃO 2: Remover OneDrive (Lógica de Grant-RemoveOneDrive) ---
+            # --- SEÇÃO 2: Remover OneDrive ---
             if ($RemoveOneDrive) {
-                Safe-WriteProgress -Activity $activity -Status "Removendo OneDrive completamente..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
+                Grant-WriteProgress -Activity $activity -Status "Removendo OneDrive completamente..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
                 Write-Log "Iniciando remoção completa do OneDrive..." -Type Info
 
                 # Confirmação (chave real: ConfirmBeforeDestructive). Sem Read-Host: a GUI chama esta função.
@@ -2730,7 +2626,7 @@ function Remove-SystemBloatware {
                 $currentOnedriveStep = 1
 
                 # Desinstalando OneDrive via setup
-                Safe-WriteProgress -Activity $activity -Status "Desinstalando OneDrive via setup..." -PercentComplete (($currentOnedriveStep / $onedriveSubSteps) * 100)
+                Grant-WriteProgress -Activity $activity -Status "Desinstalando OneDrive via setup..." -PercentComplete (($currentOnedriveStep / $onedriveSubSteps) * 100)
                 Write-Log "Desinstalando OneDrive para todas as arquiteturas." -Type Info
                 $onedriveSetupPath_x64 = "$env:SystemRoot\SysWOW64\OneDriveSetup.exe"
                 $onedriveSetupPath_x86 = "$env:SystemRoot\System32\OneDriveSetup.exe"
@@ -2750,7 +2646,7 @@ function Remove-SystemBloatware {
                 $currentOnedriveStep++
 
                 # Removendo pastas de dados e vestígios
-                Safe-WriteProgress -Activity $activity -Status "Removendo pastas de dados e vestígios do OneDrive..." -PercentComplete (($currentOnedriveStep / $onedriveSubSteps) * 100)
+                Grant-WriteProgress -Activity $activity -Status "Removendo pastas de dados e vestígios do OneDrive..." -PercentComplete (($currentOnedriveStep / $onedriveSubSteps) * 100)
                 Write-Log "Removendo pastas de dados e vestígios do OneDrive." -Type Info
                 $userProfiles = Get-ChildItem -Path "$env:SystemDrive\Users" -Directory -ErrorAction SilentlyContinue
                 foreach ($profile in $userProfiles) {
@@ -2778,7 +2674,7 @@ function Remove-SystemBloatware {
                 $currentOnedriveStep++
 
                 # Limpando entradas de registro do OneDrive
-                Safe-WriteProgress -Activity $activity -Status "Limpando entradas de registro do OneDrive..." -PercentComplete (($currentOnedriveStep / $onedriveSubSteps) * 100)
+                Grant-WriteProgress -Activity $activity -Status "Limpando entradas de registro do OneDrive..." -PercentComplete (($currentOnedriveStep / $onedriveSubSteps) * 100)
                 Write-Log "Limpando registro do OneDrive e desativando início automático." -Type Info
                 $regPaths = @(
                     "HKLM:\SOFTWARE\Classes\CLSID\{018D5C66-4533-4307-9B53-2ad65C87B14B}", # OneDrive no painel de navegação
@@ -2813,70 +2709,63 @@ function Remove-SystemBloatware {
             } # End if $RemoveOneDrive
             $overallStep++
 
-            # --- SEÇÃO 3: Remover AppX/UWP genéricos (Lógica de Remove-AppxBloatware, com Test-ShouldRemovePackage integrada) ---
-            Safe-WriteProgress -Activity $activity -Status "Processando remoção de AppX/UWP genéricos..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
+            # --- SEÇÃO 3: Remover AppX/UWP genéricos ---
+            Grant-WriteProgress -Activity $activity -Status "Processando remoção de AppX/UWP genéricos..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
             Write-Log "Iniciando remoção de bloatware AppX/UWP genéricos." -Type Info
 
             $appxSubSteps = 2
             $currentAppxSubStep = 1
 
             # Remover pacotes instalados para usuários existentes
-            Safe-WriteProgress -Activity $activity -Status "Removendo AppX/UWP genéricos para usuários..." -PercentComplete (($currentAppxSubStep / $appxSubSteps) * 50)
+            Grant-WriteProgress -Activity $activity -Status "Removendo AppX/UWP genéricos para usuários..." -PercentComplete (($currentAppxSubStep / $appxSubSteps) * 50)
             foreach ($appPattern in $AppxBloatwareToRemove) {
                 Write-Log "Processando AppX (Remove-AppxPackage): '$appPattern'" -Type Verbose
-                # Lógica de Test-ShouldRemovePackage integrada:
-                # Verifica se o pacote NÃO está na whitelist.
                 # A whitelist vale sobre o NOME de cada pacote encontrado (não sobre o padrão).
-                if ($true) {
-                    try {
-                        $packages = @(Get-AppxPackage -AllUsers -Name $appPattern -ErrorAction SilentlyContinue | Where-Object { -not (& $emWhitelist $_.Name) })
-                        if ($packages.Count -gt 0) {
-                            foreach ($pkg in $packages) {
-                                Write-Log "Removendo AppX $($pkg.Name) (Full Name: $($pkg.PackageFullName)) para todos os usuários..." -Type Info
-                                if (-not (Test-ModoSimulacao)) {
-                                    try { Remove-AppxPackage -Package $pkg.PackageFullName -AllUsers -ErrorAction Stop }
-                                    catch { Write-Log "Falha ao remover AppX $($pkg.Name): $($_.Exception.Message)" -Type Warning }
-                                }
+                try {
+                    $packages = @(Get-AppxPackage -AllUsers -Name $appPattern -ErrorAction SilentlyContinue | Where-Object { -not (& $emWhitelist $_.Name) })
+                    if ($packages.Count -gt 0) {
+                        foreach ($pkg in $packages) {
+                            Write-Log "Removendo AppX $($pkg.Name) (Full Name: $($pkg.PackageFullName)) para todos os usuários..." -Type Info
+                            if (-not (Test-ModoSimulacao)) {
+                                try { Remove-AppxPackage -Package $pkg.PackageFullName -AllUsers -ErrorAction Stop }
+                                catch { Write-Log "Falha ao remover AppX $($pkg.Name): $($_.Exception.Message)" -Type Warning }
                             }
-                        } else {
-                            Write-Log "Aplicativo AppX '$appPattern' não encontrado para remoção (Get-AppxPackage)." -Type Debug
                         }
-                    } catch {
-                        Write-Log "ERRO (Get/Remove-AppxPackage) para '$appPattern': $($_.Exception.Message)" -Type Error
+                    } else {
+                        Write-Log "Aplicativo AppX '$appPattern' não encontrado para remoção (Get-AppxPackage)." -Type Debug
                     }
+                } catch {
+                    Write-Log "ERRO (Get/Remove-AppxPackage) para '$appPattern': $($_.Exception.Message)" -Type Error
                 }
             }
             $currentAppxSubStep++
 
             # Remover provisionamento para novos usuários
-            Safe-WriteProgress -Activity $activity -Status "Removendo provisionamento de AppX/UWP genéricos..." -PercentComplete (($currentAppxSubStep / $appxSubSteps) * 50 + 50)
+            Grant-WriteProgress -Activity $activity -Status "Removendo provisionamento de AppX/UWP genéricos..." -PercentComplete (($currentAppxSubStep / $appxSubSteps) * 50 + 50)
             foreach ($appPattern in $AppxBloatwareToRemove) {
                 Write-Log "Processando provisionamento (Remove-AppxProvisionedPackage): '$appPattern'" -Type Verbose
-                # Lógica de Test-ShouldRemovePackage integrada para provisionamento
-                if ($true) {
-                    try {
-                        $provisioned = @(Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like $appPattern -and -not (& $emWhitelist $_.DisplayName) })
-                        if ($provisioned.Count -gt 0) {
-                            foreach ($prov in $provisioned) {
-                                Write-Log "Removendo provisionamento $($prov.DisplayName) (PackageName: $($prov.PackageName))..." -Type Info
-                                if (-not (Test-ModoSimulacao)) {
-                                    try { Remove-AppxProvisionedPackage -Online -PackageName $prov.PackageName -ErrorAction Stop | Out-Null }
-                                    catch { Write-Log "Falha ao remover provisionamento $($prov.DisplayName): $($_.Exception.Message)" -Type Warning }
-                                }
+                try {
+                    $provisioned = @(Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like $appPattern -and -not (& $emWhitelist $_.DisplayName) })
+                    if ($provisioned.Count -gt 0) {
+                        foreach ($prov in $provisioned) {
+                            Write-Log "Removendo provisionamento $($prov.DisplayName) (PackageName: $($prov.PackageName))..." -Type Info
+                            if (-not (Test-ModoSimulacao)) {
+                                try { Remove-AppxProvisionedPackage -Online -PackageName $prov.PackageName -ErrorAction Stop | Out-Null }
+                                catch { Write-Log "Falha ao remover provisionamento $($prov.DisplayName): $($_.Exception.Message)" -Type Warning }
                             }
-                        } else {
-                            Write-Log "Provisionamento de AppX '$appPattern' não encontrado para remoção (Get-AppxProvisionedPackage)." -Type Debug
                         }
-                    } catch {
-                        Write-Log "ERRO (Get/Remove-AppxProvisionedPackage) para '$appPattern': $($_.Exception.Message)" -Type Error
+                    } else {
+                        Write-Log "Provisionamento de AppX '$appPattern' não encontrado para remoção (Get-AppxProvisionedPackage)." -Type Debug
                     }
+                } catch {
+                    Write-Log "ERRO (Get/Remove-AppxProvisionedPackage) para '$appPattern': $($_.Exception.Message)" -Type Error
                 }
             }
             Write-Log "Remoção de bloatware AppX/UWP genéricos concluída." -Type Success
             $overallStep++
 
             # --- SEÇÃO 4: Desinstalar Aplicativos Específicos e Desabilitar Recall ---
-            Safe-WriteProgress -Activity $activity -Status "Processando aplicativos específicos e Windows Recall..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
+            Grant-WriteProgress -Activity $activity -Status "Processando aplicativos específicos e Windows Recall..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
             Write-Log "Iniciando desinstalação de aplicativos específicos e desativação do Windows Recall." -Type Info
 
             # --- Desinstalação de aplicativos da lista $SpecificApplicationsToUninstall ---
@@ -2978,7 +2867,7 @@ function Remove-SystemBloatware {
                 }
             }
 
-            # --- Desabilitar Windows Recall (Lógica de Disable-WindowsRecall) ---
+            # --- Desabilitar Windows Recall ---
             if ($DisableWindowsRecall) {
                 Write-Log "Iniciando desativação do Windows Recall." -Type Info
                 try {
@@ -2999,9 +2888,9 @@ function Remove-SystemBloatware {
             $overallStep++
 
 
-            # --- SEÇÃO 5: Desativar/Remover Tarefas Agendadas (Lógica unificada de Disable-BloatwareScheduledTasks e Remove-ScheduledTasksAggressive) ---
+            # --- SEÇÃO 5: Desativar/Remover Tarefas Agendadas ---
             if ($RemoveScheduledTasks) {
-                Safe-WriteProgress -Activity $activity -Status "Desativando/Removendo tarefas agendadas de bloatware/telemetria..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
+                Grant-WriteProgress -Activity $activity -Status "Desativando/Removendo tarefas agendadas de bloatware/telemetria..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
                 Write-Log "Removendo tarefas agendadas de bloatware/telemetria (modo agressivo)..." -Type Info
                 $tasksToManage = @(
                     "\Microsoft\Windows\Application Experience\ProgramDataUpdater",
@@ -3022,7 +2911,6 @@ function Remove-SystemBloatware {
                     "\MicrosoftEdgeUpdateTaskUA", # Tarefas de atualização do Edge
                     "\Microsoft\Windows\Customer Experience Improvement Program\KernelCeipTask",
                     "\Microsoft\Windows\InstallService\WakeUpTask" # Outra tarefa comum
-                    # Adicione outras tarefas que você queira gerenciar
                 )
                 foreach ($task in $tasksToManage) {
                     $taskName = $task -replace '^.*\\' # Extrai apenas o nome da tarefa
@@ -3054,9 +2942,9 @@ function Remove-SystemBloatware {
             } # End if $RemoveScheduledTasks
             $overallStep++
 
-            # --- SEÇÃO 6: Remover Pins do Menu Iniciar e Barra de Tarefas (Lógica de Remove-StartAndTaskbarPins) ---
+            # --- SEÇÃO 6: Remover Pins do Menu Iniciar e Barra de Tarefas ---
             if ($RemoveStartAndTaskbarPins) {
-                Safe-WriteProgress -Activity $activity -Status "Removendo pins do Menu Iniciar e Barra de Tarefas..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
+                Grant-WriteProgress -Activity $activity -Status "Removendo pins do Menu Iniciar e Barra de Tarefas..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
                 Write-Log "Removendo pins do Menu Iniciar e Barra de Tarefas..." -Type Info
                 $startLayout = "$env:LOCALAPPDATA\Microsoft\Windows\Shell\LayoutModification.xml"
                 if (Test-Path $startLayout) {
@@ -3079,7 +2967,7 @@ function Remove-SystemBloatware {
             Write-Log "ERRO GERAL crítico durante a remoção de bloatware do sistema: $($_.Exception.Message)" -Type Error
             Write-Log "Detalhes do Erro: $($_.Exception.ToString())" -Type Error
         } finally {
-            Safe-WriteProgress -Activity $activity -Status "Concluído" -PercentComplete 100
+            Grant-WriteProgress -Activity $activity -Status "Concluído" -PercentComplete 100
         }
     }
 }
@@ -3096,7 +2984,7 @@ function Get-ScriptSupremoAppsList {
     .DESCRIPTION
         Fonte única usada por Install-Applications (quando -Apps não é
         informado), Show-AppInstallPicker e o catálogo da GUI
-        (Get-GuiActionCatalog, pra gerar os checkboxes por app) — evita
+        (Get-SupremoAcoes, pra gerar os checkboxes por app) — evita
         manter a mesma lista duplicada em vários lugares.
     .OUTPUTS
         Array de apps (@{Name; Id}).
@@ -3245,7 +3133,7 @@ function Show-AppInstallPicker {
 function Install-Applications {
     [CmdletBinding(SupportsShouldProcess=$true)]
     param(
-        # NOVO: lista opcional de apps pra instalar (cada item com Name/Id), vinda do
+        # Lista opcional de apps pra instalar (cada item com Name/Id), vinda do
         # seletor com checkbox (Show-AppInstallPicker). Sem isso, mantém o comportamento
         # original: carrega Apps.json (se existir) ou a lista embutida padrão, e instala tudo.
         [object[]]$Apps = $null
@@ -3267,7 +3155,7 @@ function Install-Applications {
                 $apps = @($Apps)
                 Write-Log "Lista de apps recebida via parâmetro -Apps ($($apps.Count) app(s) selecionado(s))." -Type Info
             } else {
-                # #13: lista de apps externalizável — usa Apps.json ao lado do script se existir,
+                # Lista de apps externalizável: usa Apps.json ao lado do script se existir,
                 # senão cai no padrão embutido (Get-ScriptSupremoAppsList).
                 $apps = Get-ScriptSupremoAppsList
             }
@@ -3483,53 +3371,22 @@ function Update-PowerShell {
     }
 }
 
-function Install-PowerShellProfile {
+function Get-PerfilSupremoTexto {
     <#
     .SYNOPSIS
-        Instala/atualiza o perfil PowerShell de produtividade (logs, limpeza,
-        rede, PSReadLine/oh-my-posh/Terminal-Icons/zoxide/PSFzf) no notebook
-        onde este script está rodando.
+        Devolve um trecho do texto do perfil PowerShell entregue por Install-PowerShellProfile.
     .DESCRIPTION
-        Grava uma cópia "limpa" do perfil pessoal do Regnon
-        (Microsoft.PowerShell_profile.ps1) em $PROFILE.CurrentUserCurrentHost
-        desta máquina. "Limpa" porque tira 3 itens que só existem no
-        computador pessoal dele e não fariam sentido/não funcionariam em
-        outro notebook: a função Projetos (abre um script do Google Drive
-        pessoal), a função Megasync/mega (idem, aponta pra outro script
-        pessoal — e ainda estava duplicada 2x no arquivo original) e o
-        alias Camfix (que virou a função Invoke-CamFix deste mesmo script,
-        na categoria Ferramentas — não precisa mais do alias). O resto é
-        idêntico ao perfil original: funções de log/limpeza/rede, aliases,
-        e o bloco de "power-ups" (PSReadLine, Terminal-Icons, zoxide, PSFzf,
-        oh-my-posh — cada um só ativa se a ferramenta já estiver instalada
-        na máquina, então não quebra nada se faltar alguma).
-
-        NÃO sobrescreve o perfil existente: o perfil do Supremo vai para o
-        arquivo próprio ScriptSupremo.profile.ps1 (UTF-8 com BOM, na mesma
-        pasta do perfil) e ao perfil existente é anexada UMA linha de dot-source
-        protegida por Test-Path, depois de backup em
-        C:\ScriptsLogs\PerfilPowerShell_Backup_<data>\ (a menos que -SemBackup).
-        Se a pasta do perfil tiver Skills\*.skill.ps1 ou o perfil for v2
-        (núcleo + skills), aborta com aviso e não altera nada.
-        Suporta -WhatIf/-Confirm. Depois de instalado, é preciso abrir um
-        novo terminal (ou rodar ". $PROFILE") pra carregar.
-    .PARAMETER Modo
-        Basico (padrão): perfil completo em um arquivo, como antes.
-        Aprimorado: núcleo enxuto + skills (ScriptSupremo\Skills\*.skill.ps1)
-        carregadas sob demanda; liste com o comando Get-Skills (alias skills).
-    .PARAMETER SemBackup
-        Desativa o backup automático antes de alterar arquivos existentes.
-    .EXAMPLE
-        Install-PowerShellProfile
+        O texto dos here-strings é conteúdo entregue às máquinas, não código deste script:
+        não reformatar nem "limpar" (cada byte vai para o arquivo do perfil).
+        Basico  = perfil completo do modo Básico.
+        NucleoA = cabeçalho do modo Aprimorado (antes das funções-base).
+        NucleoB = restante do núcleo do modo Aprimorado (antes dos power-ups).
     #>
-    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
-    param(
-        [ValidateSet('Basico', 'Aprimorado')]
-        [string]$Modo = 'Basico',
-        [switch]$SemBackup
-    )
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][ValidateSet('Basico', 'NucleoA', 'NucleoB')][string]$Parte)
 
-    $conteudoProfile = @'
+    switch ($Parte) {
+        'Basico' { @'
 ###############################################
 #          ⚡ PERFIL POWERHELL UNIFICADO 100%  #
 #          Código completo, funções e aliases #
@@ -4159,93 +4016,8 @@ if (Get-Command oh-my-posh -ErrorAction SilentlyContinue) {
     }
 }
 # ======================= FIM DOS POWER-UPS ==================================
-'@
-
-    $activity = "Instalação do Perfil PowerShell"
-
-    try {
-        $destino = $PROFILE.CurrentUserCurrentHost
-        Grant-WriteProgress -Activity $activity -Status "Preparando..." -PercentComplete 10
-        $pastaDestino = Split-Path -Parent $destino
-        $arquivoSupremo = Join-Path $pastaDestino 'ScriptSupremo.profile.ps1'
-        $pastaSkills = Join-Path $pastaDestino 'ScriptSupremo\Skills'
-        $utf8Bom = New-Object System.Text.UTF8Encoding($true)
-
-        # (a) Perfil v2 (núcleo + Skills\*.skill.ps1) ou pasta Skills do usuário: não mexe em nada.
-        $pastaSkillsUsuario = Join-Path $pastaDestino 'Skills'
-        $temSkillsUsuario = $false
-        if (Test-Path -LiteralPath $pastaSkillsUsuario) {
-            $temSkillsUsuario = (@(Get-ChildItem -LiteralPath $pastaSkillsUsuario -Filter '*.skill.ps1' -File -ErrorAction SilentlyContinue)).Count -gt 0
-        }
-        $ehPerfilV2 = $false
-        if (Test-Path -LiteralPath $destino) {
-            $ehPerfilV2 = [bool](Select-String -LiteralPath $destino -Pattern 'SkillsRoot|SkillsIndex|\.skill\.ps1' -Quiet -ErrorAction SilentlyContinue)
-        }
-        if ($temSkillsUsuario -or $ehPerfilV2) {
-            Write-Log "Perfil v2 (Skills\*.skill.ps1) detectado em '$pastaDestino'. Instalação abortada, nenhuma alteração feita." -Type Warning
-            return
-        }
-
-        if (-not (Test-Path -LiteralPath $pastaDestino)) {
-            if ($PSCmdlet.ShouldProcess($pastaDestino, "criar pasta do profile")) {
-                if (-not (Test-ModoSimulacao)) { New-Item -ItemType Directory -Path $pastaDestino -Force -ErrorAction Stop | Out-Null }
-            }
-        }
-
-        # (c) Monta o conteúdo do arquivo próprio: básico = perfil embutido; aprimorado = núcleo enxuto + skills.
-        $conteudoFinal = $conteudoProfile
-        $skillsGeradas = @{}
-        if ($Modo -eq 'Aprimorado') {
-            $erros = $null
-            $ast = [System.Management.Automation.Language.Parser]::ParseInput($conteudoProfile, [ref]$null, [ref]$erros)
-            $funcoes = @{}
-            foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) { $funcoes[$f.Name] = $f.Extent.Text }
-            # Aliases do perfil embutido: nome -> comando
-            $aliasesPerfil = @{}
-            foreach ($m in [regex]::Matches($conteudoProfile, '(?m)^Set-Alias\s+(\S+)\s+(\S+)')) { $aliasesPerfil[$m.Groups[1].Value] = $m.Groups[2].Value }
-
-            $grupos = [ordered]@{
-                limpeza    = @{ Desc = 'Limpeza e otimização do sistema'; Funcs = @('Clear-DeepSystemCleanup', 'Clear-Prefetch', 'Clear-PrintSpooler', 'Clear-TemporaryFiles', 'Clear-WinSxS', 'Clear-WUCache', 'Grant-Cleanup', 'New-ChkDsk', 'Optimize-Volumes', 'Remove-WindowsOld') }
-                rede       = @{ Desc = 'Rede: ARP, DNS e IPv6'; Funcs = @('Clear-ARP', 'Clear-DNS', 'Disable-IPv6', 'Set-DnsGoogleCloudflare') }
-                utilidades = @{ Desc = 'Utilidades gerais (log, explorer, informações do sistema)'; Funcs = @('flushdns', 'Get-Log', 'Restart-Explorer', 'sysinfo') }
-            }
-            foreach ($nomeGrupo in $grupos.Keys) {
-                $g = $grupos[$nomeGrupo]
-                $corpo = New-Object System.Collections.Generic.List[string]
-                $aliasesGrupo = New-Object System.Collections.Generic.List[string]
-                foreach ($fn in $g.Funcs) {
-                    if (-not $funcoes.ContainsKey($fn)) { throw "Função '$fn' não encontrada no perfil embutido (skill $nomeGrupo)." }
-                    # "function global:" garante que a função fique visível depois do dot-source dentro de Import-Skill
-                    $corpo.Add(($funcoes[$fn] -replace '^function\s+', 'function global:'))
-                    $corpo.Add('')
-                }
-                foreach ($a in ($aliasesPerfil.Keys | Sort-Object)) {
-                    if ($g.Funcs -contains $aliasesPerfil[$a]) {
-                        $aliasesGrupo.Add("$a=$($aliasesPerfil[$a])")
-                        $corpo.Add("Set-Alias -Name $a -Value $($aliasesPerfil[$a]) -Scope Global")
-                    }
-                }
-                $cabecalho = @(
-                    "# Skill: $nomeGrupo",
-                    "# Descrição: $($g.Desc)",
-                    "# Comandos: $($g.Funcs -join ', ')",
-                    "# Aliases: $($aliasesGrupo -join ', ')",
-                    '# Gerada pelo Script Supremo (Install-PowerShellProfile -Modo Aprimorado). Carregada sob demanda.',
-                    ''
-                )
-                $skillsGeradas["$nomeGrupo.skill.ps1"] = (($cabecalho + $corpo) -join "`r`n")
-            }
-
-            $nomesNucleo = 'Confirm-User', 'Grant-WriteProgress', 'Protect-Action', 'Require-Admin', 'Test-IsAdmin', 'Update-SystemErrorMessage', 'Write-Log'
-            $textoNucleo = ($nomesNucleo | ForEach-Object {
-                    if (-not $funcoes.ContainsKey($_)) { throw "Função '$_' não encontrada no perfil embutido (núcleo)." }
-                    $funcoes[$_] + "`r`n"
-                }) -join "`r`n"
-            $posPowerUps = $conteudoProfile.IndexOf('# --- PSReadLine')
-            if ($posPowerUps -lt 0) { throw 'Bloco de power-ups não encontrado no perfil embutido.' }
-            $powerUps = $conteudoProfile.Substring($posPowerUps)
-
-            $nucleoA = @'
+'@ }
+        'NucleoA' { @'
 ###############################################################################
 #   PERFIL POWERSHELL - SCRIPT SUPREMO (MODO APRIMORADO)                      #
 #   Núcleo enxuto + skills carregadas sob demanda                             #
@@ -4272,8 +4044,8 @@ $Global:LogFile = Join-Path $Global:LogPath "activity-log.txt"
 
 # --- Funções-base (log, admin, erros) ---
 
-'@
-            $nucleoB = @'
+'@ }
+        'NucleoB' { @'
 
 # --- Skills ---
 $__raizPerfil = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $PROFILE }
@@ -4378,7 +4150,165 @@ Reload-Skills
 $Global:ProfileSilentLoad = $false
 Write-Host "Perfil Script Supremo (aprimorado) carregado. Digite 'skills' para listar as skills." -ForegroundColor Green
 
-'@
+'@ }
+    }
+}
+
+function Backup-PerfilPowerShell {
+    <#
+    .SYNOPSIS
+        Copia para a pasta de backup o perfil do usuário, o arquivo próprio do Supremo e a pasta de skills (os que existirem).
+    .DESCRIPTION
+        Só executa a cópia; confirmação (-WhatIf/-Confirm) e modo simulação ficam com quem chama.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$BackupDir,
+        [Parameter(Mandatory = $true)][string]$Destino,
+        [Parameter(Mandatory = $true)][string]$ArquivoSupremo,
+        [Parameter(Mandatory = $true)][string]$PastaSkills,
+        [switch]$CopiarDestino
+    )
+    New-Item -ItemType Directory -Path $BackupDir -Force -ErrorAction Stop | Out-Null
+    if ($CopiarDestino) { Copy-Item -LiteralPath $Destino -Destination (Join-Path $BackupDir (Split-Path -Leaf $Destino)) -Force -ErrorAction Stop }
+    if (Test-Path -LiteralPath $ArquivoSupremo) { Copy-Item -LiteralPath $ArquivoSupremo -Destination (Join-Path $BackupDir (Split-Path -Leaf $ArquivoSupremo)) -Force -ErrorAction Stop }
+    if (Test-Path -LiteralPath $PastaSkills) { Copy-Item -LiteralPath $PastaSkills -Destination (Join-Path $BackupDir (Split-Path -Leaf $PastaSkills)) -Recurse -Force -ErrorAction Stop }
+}
+
+function Install-PowerShellProfile {
+    <#
+    .SYNOPSIS
+        Instala/atualiza o perfil PowerShell de produtividade (logs, limpeza,
+        rede, PSReadLine/oh-my-posh/Terminal-Icons/zoxide/PSFzf) no notebook
+        onde este script está rodando.
+    .DESCRIPTION
+        Grava uma cópia "limpa" do perfil pessoal do Regnon
+        (Microsoft.PowerShell_profile.ps1) em $PROFILE.CurrentUserCurrentHost
+        desta máquina. "Limpa" porque tira 3 itens que só existem no
+        computador pessoal dele e não fariam sentido/não funcionariam em
+        outro notebook: a função Projetos (abre um script do Google Drive
+        pessoal), a função Megasync/mega (idem, aponta pra outro script
+        pessoal — e ainda estava duplicada 2x no arquivo original) e o
+        alias Camfix (que virou a função Invoke-CamFix deste mesmo script,
+        na categoria Ferramentas — não precisa mais do alias). O resto é
+        idêntico ao perfil original: funções de log/limpeza/rede, aliases,
+        e o bloco de "power-ups" (PSReadLine, Terminal-Icons, zoxide, PSFzf,
+        oh-my-posh — cada um só ativa se a ferramenta já estiver instalada
+        na máquina, então não quebra nada se faltar alguma).
+
+        NÃO sobrescreve o perfil existente: o perfil do Supremo vai para o
+        arquivo próprio ScriptSupremo.profile.ps1 (UTF-8 com BOM, na mesma
+        pasta do perfil) e ao perfil existente é anexada UMA linha de dot-source
+        protegida por Test-Path, depois de backup em
+        C:\ScriptsLogs\PerfilPowerShell_Backup_<data>\ (a menos que -SemBackup).
+        Se a pasta do perfil tiver Skills\*.skill.ps1 ou o perfil for v2
+        (núcleo + skills), aborta com aviso e não altera nada.
+        Suporta -WhatIf/-Confirm. Depois de instalado, é preciso abrir um
+        novo terminal (ou rodar ". $PROFILE") pra carregar.
+    .PARAMETER Modo
+        Basico (padrão): perfil completo em um arquivo, como antes.
+        Aprimorado: núcleo enxuto + skills (ScriptSupremo\Skills\*.skill.ps1)
+        carregadas sob demanda; liste com o comando Get-Skills (alias skills).
+    .PARAMETER SemBackup
+        Desativa o backup automático antes de alterar arquivos existentes.
+    .EXAMPLE
+        Install-PowerShellProfile
+    #>
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
+    param(
+        [ValidateSet('Basico', 'Aprimorado')]
+        [string]$Modo = 'Basico',
+        [switch]$SemBackup
+    )
+
+    $conteudoProfile = Get-PerfilSupremoTexto -Parte Basico
+
+    $activity = "Instalação do Perfil PowerShell"
+
+    try {
+        $destino = $PROFILE.CurrentUserCurrentHost
+        Grant-WriteProgress -Activity $activity -Status "Preparando..." -PercentComplete 10
+        $pastaDestino = Split-Path -Parent $destino
+        $arquivoSupremo = Join-Path $pastaDestino 'ScriptSupremo.profile.ps1'
+        $pastaSkills = Join-Path $pastaDestino 'ScriptSupremo\Skills'
+        $utf8Bom = New-Object System.Text.UTF8Encoding($true)
+
+        # (a) Perfil v2 (núcleo + Skills\*.skill.ps1) ou pasta Skills do usuário: não mexe em nada.
+        $pastaSkillsUsuario = Join-Path $pastaDestino 'Skills'
+        $temSkillsUsuario = $false
+        if (Test-Path -LiteralPath $pastaSkillsUsuario) {
+            $temSkillsUsuario = (@(Get-ChildItem -LiteralPath $pastaSkillsUsuario -Filter '*.skill.ps1' -File -ErrorAction SilentlyContinue)).Count -gt 0
+        }
+        $ehPerfilV2 = $false
+        if (Test-Path -LiteralPath $destino) {
+            $ehPerfilV2 = [bool](Select-String -LiteralPath $destino -Pattern 'SkillsRoot|SkillsIndex|\.skill\.ps1' -Quiet -ErrorAction SilentlyContinue)
+        }
+        if ($temSkillsUsuario -or $ehPerfilV2) {
+            Write-Log "Perfil v2 (Skills\*.skill.ps1) detectado em '$pastaDestino'. Instalação abortada, nenhuma alteração feita." -Type Warning
+            return
+        }
+
+        if (-not (Test-Path -LiteralPath $pastaDestino)) {
+            if ($PSCmdlet.ShouldProcess($pastaDestino, "criar pasta do profile")) {
+                if (-not (Test-ModoSimulacao)) { New-Item -ItemType Directory -Path $pastaDestino -Force -ErrorAction Stop | Out-Null }
+            }
+        }
+
+        # (c) Monta o conteúdo do arquivo próprio: básico = perfil embutido; aprimorado = núcleo enxuto + skills.
+        $conteudoFinal = $conteudoProfile
+        $skillsGeradas = @{}
+        if ($Modo -eq 'Aprimorado') {
+            $erros = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($conteudoProfile, [ref]$null, [ref]$erros)
+            $funcoes = @{}
+            foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) { $funcoes[$f.Name] = $f.Extent.Text }
+            # Aliases do perfil embutido: nome -> comando
+            $aliasesPerfil = @{}
+            foreach ($m in [regex]::Matches($conteudoProfile, '(?m)^Set-Alias\s+(\S+)\s+(\S+)')) { $aliasesPerfil[$m.Groups[1].Value] = $m.Groups[2].Value }
+
+            $grupos = [ordered]@{
+                limpeza    = @{ Desc = 'Limpeza e otimização do sistema'; Funcs = @('Clear-DeepSystemCleanup', 'Clear-Prefetch', 'Clear-PrintSpooler', 'Clear-TemporaryFiles', 'Clear-WinSxS', 'Clear-WUCache', 'Grant-Cleanup', 'New-ChkDsk', 'Optimize-Volumes', 'Remove-WindowsOld') }
+                rede       = @{ Desc = 'Rede: ARP, DNS e IPv6'; Funcs = @('Clear-ARP', 'Clear-DNS', 'Disable-IPv6', 'Set-DnsGoogleCloudflare') }
+                utilidades = @{ Desc = 'Utilidades gerais (log, explorer, informações do sistema)'; Funcs = @('flushdns', 'Get-Log', 'Restart-Explorer', 'sysinfo') }
+            }
+            foreach ($nomeGrupo in $grupos.Keys) {
+                $g = $grupos[$nomeGrupo]
+                $corpo = New-Object System.Collections.Generic.List[string]
+                $aliasesGrupo = New-Object System.Collections.Generic.List[string]
+                foreach ($fn in $g.Funcs) {
+                    if (-not $funcoes.ContainsKey($fn)) { throw "Função '$fn' não encontrada no perfil embutido (skill $nomeGrupo)." }
+                    # "function global:" garante que a função fique visível depois do dot-source dentro de Import-Skill
+                    $corpo.Add(($funcoes[$fn] -replace '^function\s+', 'function global:'))
+                    $corpo.Add('')
+                }
+                foreach ($a in ($aliasesPerfil.Keys | Sort-Object)) {
+                    if ($g.Funcs -contains $aliasesPerfil[$a]) {
+                        $aliasesGrupo.Add("$a=$($aliasesPerfil[$a])")
+                        $corpo.Add("Set-Alias -Name $a -Value $($aliasesPerfil[$a]) -Scope Global")
+                    }
+                }
+                $cabecalho = @(
+                    "# Skill: $nomeGrupo",
+                    "# Descrição: $($g.Desc)",
+                    "# Comandos: $($g.Funcs -join ', ')",
+                    "# Aliases: $($aliasesGrupo -join ', ')",
+                    '# Gerada pelo Script Supremo (Install-PowerShellProfile -Modo Aprimorado). Carregada sob demanda.',
+                    ''
+                )
+                $skillsGeradas["$nomeGrupo.skill.ps1"] = (($cabecalho + $corpo) -join "`r`n")
+            }
+
+            $nomesNucleo = 'Confirm-User', 'Grant-WriteProgress', 'Protect-Action', 'Require-Admin', 'Test-IsAdmin', 'Update-SystemErrorMessage', 'Write-Log'
+            $textoNucleo = ($nomesNucleo | ForEach-Object {
+                    if (-not $funcoes.ContainsKey($_)) { throw "Função '$_' não encontrada no perfil embutido (núcleo)." }
+                    $funcoes[$_] + "`r`n"
+                }) -join "`r`n"
+            $posPowerUps = $conteudoProfile.IndexOf('# --- PSReadLine')
+            if ($posPowerUps -lt 0) { throw 'Bloco de power-ups não encontrado no perfil embutido.' }
+            $powerUps = $conteudoProfile.Substring($posPowerUps)
+
+            $nucleoA = Get-PerfilSupremoTexto -Parte NucleoA
+            $nucleoB = Get-PerfilSupremoTexto -Parte NucleoB
             $conteudoFinal = $nucleoA + $textoNucleo + $nucleoB + $powerUps
         }
 
@@ -4392,13 +4322,10 @@ Write-Host "Perfil Script Supremo (aprimorado) carregado. Digite 'skills' para l
         if ($haAlgoParaSalvar) {
             if (-not $SemBackup) {
                 $ts = Get-Date -Format 'yyyyMMdd_HHmmss'
-                $backupDir = "C:\ScriptsLogs\PerfilPowerShell_Backup_$ts"
+                $backupDir = Join-Path (Get-SupremoPastaLogs) "PerfilPowerShell_Backup_$ts"
                 if ($PSCmdlet.ShouldProcess($pastaDestino, "fazer backup antes de alterar")) {
                     if (-not (Test-ModoSimulacao)) {
-                        New-Item -ItemType Directory -Path $backupDir -Force -ErrorAction Stop | Out-Null
-                        if ($vaiAlterarDestino) { Copy-Item -LiteralPath $destino -Destination (Join-Path $backupDir (Split-Path -Leaf $destino)) -Force -ErrorAction Stop }
-                        if (Test-Path -LiteralPath $arquivoSupremo) { Copy-Item -LiteralPath $arquivoSupremo -Destination (Join-Path $backupDir 'ScriptSupremo.profile.ps1') -Force -ErrorAction Stop }
-                        if (Test-Path -LiteralPath $pastaSkills) { Copy-Item -LiteralPath $pastaSkills -Destination (Join-Path $backupDir 'Skills') -Recurse -Force -ErrorAction Stop }
+                        Backup-PerfilPowerShell -BackupDir $backupDir -Destino $destino -ArquivoSupremo $arquivoSupremo -PastaSkills $pastaSkills -CopiarDestino:$vaiAlterarDestino
                         Write-Log "Backup salvo em '$backupDir'." -Type Info
                     } else {
                         Write-Log "Modo WhatIf: backup seria salvo em '$backupDir'." -Type Debug
@@ -4816,8 +4743,7 @@ function Invoke-BloatwareReview {
     }
     if ($itensLista.Count -eq 0) { Write-Log -Message "Nenhum aplicativo candidato encontrado." -Type Info; return }
 
-    # Relatório em texto (para arquivo), antes da escolha
-    $pastaRel = 'C:\ScriptsLogs'
+    $pastaRel = Get-SupremoPastaLogs
     New-Item -ItemType Directory -Force -Path $pastaRel | Out-Null
     $rel = Join-Path $pastaRel ("Bloatware_" + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyyMMdd-HHmm') + '.txt')
     $itensLista | ForEach-Object { ('[{0}] {1}' -f ($(if ($_.Marcado) { 'sugerido' } else { '-' })), $_.Texto) } | Set-Content -LiteralPath $rel -Encoding UTF8
@@ -4934,8 +4860,7 @@ function Invoke-UninstallReview {
     if ($lista.Count -eq 0) { Write-Log -Message "Nenhum aplicativo encontrado." -Type Info; return }
     $lista = @($lista | Sort-Object Ordem)
 
-    # Relatório em texto (arquivo), antes da escolha
-    $pastaRel = 'C:\ScriptsLogs'
+    $pastaRel = Get-SupremoPastaLogs
     New-Item -ItemType Directory -Force -Path $pastaRel | Out-Null
     $rel = Join-Path $pastaRel ('Desinstalacoes_' + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyyMMdd-HHmm') + '.txt')
     $lista | ForEach-Object { $_.Detalhe } | Set-Content -LiteralPath $rel -Encoding UTF8
@@ -5034,8 +4959,7 @@ function Invoke-CleanupReview {
     }
     if ($itensLista.Count -eq 0) { Write-Log -Message "Nada encontrado para limpar." -Type Info; return }
 
-    # Relatório em texto (para arquivo), antes da escolha
-    $pastaRel = 'C:\ScriptsLogs'
+    $pastaRel = Get-SupremoPastaLogs
     New-Item -ItemType Directory -Force -Path $pastaRel | Out-Null
     $rel = Join-Path $pastaRel ("Limpeza_" + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyyMMdd-HHmm') + '.txt')
     $itensLista | ForEach-Object { $_.Texto } | Set-Content -LiteralPath $rel -Encoding UTF8
@@ -5245,16 +5169,14 @@ function Reset-GoogleDriveDesktop {
 
 function Invoke-All-NetworkAdvanced {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Iniciando todas as otimizações e configurações de rede avançadas..." -Type Info
     $activity = "Otimizações de Rede Avançadas"
 
     if ($PSCmdlet.ShouldProcess("todas as otimizações de rede", "executar")) {
         Grant-WriteProgress -Activity $activity -Status "Limpando DNS..." -PercentComplete 10
         Write-Log "Chamando Clear-DNS..." -Type Info
-        if (-not (Test-ModoSimulacao)) { Clear-DNS -WhatIf:(Test-ModoSimulacao) } # Assumindo que Clear-DNS existe e suporta WhatIf
+        if (-not (Test-ModoSimulacao)) { Clear-DNS }
 
         Grant-WriteProgress -Activity $activity -Status "Otimizando desempenho de rede..." -PercentComplete 30
         Write-Log "Chamando Optimize-NetworkPerformance..." -Type Info
@@ -5270,7 +5192,7 @@ function Invoke-All-NetworkAdvanced {
 
         Grant-WriteProgress -Activity $activity -Status "Limpando ARP cache..." -PercentComplete 90
         Write-Log "Chamando Clear-ARP..." -Type Info
-        if (-not (Test-ModoSimulacao)) { Clear-ARP -WhatIf:(Test-ModoSimulacao) } # Assumindo que Clear-ARP existe e suporta WhatIf
+        if (-not (Test-ModoSimulacao)) { Clear-ARP }
 
         Write-Log "Todas as otimizações e configurações de rede avançadas concluídas." -Type Success
         Grant-WriteProgress -Activity $activity -Status "Concluído" -PercentComplete 100
@@ -5298,16 +5220,15 @@ function Set-DnsGoogleCloudflare {
                 Write-Log "Nenhum adaptador físico ativo com gateway (fora de domínio) encontrado para configurar DNS." -Type Warning
                 return
             }
-            $bkpDns = "C:\ScriptsLogs\dns_backup.json"
+            $bkpDns = Get-SupremoBackupDns
 
-            $totalAdapters = $netIPConfigurations.Count # Recalcular count após .GetEnumerator()
+            $totalAdapters = $netIPConfigurations.Count
             $currentAdapter = 0
 
             foreach ($config in $netIPConfigurations) {
-                # Nova validação para InterfaceAlias
                 if (-not $config.InterfaceAlias) {
                     Write-Log "AVISO: Adaptador encontrado sem InterfaceAlias. Pulando este adaptador." -Type Warning
-                    continue # Pula para o próximo item no loop
+                    continue
                 }
 
                 $currentAdapter++
@@ -5319,7 +5240,7 @@ function Set-DnsGoogleCloudflare {
                     if (-not (Test-ModoSimulacao)) {
                         # Guarda o DNS atual (reversão: Set-DnsClientServerAddress -InterfaceAlias <nome> -ServerAddresses <antigos> ou -ResetServerAddresses)
                         $dnsAtual = Get-DnsClientServerAddress -InterfaceAlias $config.InterfaceAlias -AddressFamily IPv4 -ErrorAction Stop
-                        if (-not (Test-Path -LiteralPath "C:\ScriptsLogs")) { New-Item -ItemType Directory -Path "C:\ScriptsLogs" -Force -ErrorAction Stop | Out-Null }
+                        if (-not (Test-Path -LiteralPath (Get-SupremoPastaLogs))) { New-Item -ItemType Directory -Path (Get-SupremoPastaLogs) -Force -ErrorAction Stop | Out-Null }
                         $registroDns = [pscustomobject]@{
                             Data           = (Get-Date).ToString('s')
                             InterfaceAlias = $config.InterfaceAlias
@@ -5333,7 +5254,6 @@ function Set-DnsGoogleCloudflare {
                         Write-Log "Modo WhatIf: DNS seria configurado para '1.1.1.1','8.8.8.8' no adaptador $($config.InterfaceAlias)." -Type Debug
                     }
                 } catch {
-                    # Capture o erro específico do Set-DnsClientServerAddress aqui
                     Write-Log "ERRO ao configurar DNS para $($config.InterfaceAlias): $($_.Exception.Message)" -Type Error
                     Write-Log "Detalhes do Erro na configuração do adaptador: $($_.Exception.ToString())" -Type Error
                 }
@@ -5350,9 +5270,7 @@ function Set-DnsGoogleCloudflare {
 
 function Test-InternetSpeed {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Iniciando teste de velocidade de internet..." -Type Info
     $activity = "Teste de Velocidade de Internet"
 
@@ -5493,8 +5411,7 @@ function Optimize-NetworkPerformance {
 
 function Disable-IPv6 {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
-    param(
-    )
+    param()
     Write-Log "Iniciando desabilitação do IPv6..." -Type Info
     $activity = "Desabilitar IPv6"
     if ($PSCmdlet.ShouldProcess("IPv6", "desabilitar")) {
@@ -5505,12 +5422,12 @@ function Disable-IPv6 {
                 $chaveIpv6 = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters"
                 # Guarda o valor anterior (ou AUSENTE) para o Restore-DefaultIPv6.
                 # Não sobrescreve um backup já existente, para não perder o original em execuções repetidas.
-                $bkpIpv6 = "C:\ScriptsLogs\ipv6_DisabledComponents.bak"
+                $bkpIpv6 = Get-SupremoBackupIPv6
                 if (-not (Test-Path -LiteralPath $bkpIpv6)) {
                     $propAnterior = Get-ItemProperty -Path $chaveIpv6 -Name "DisabledComponents" -ErrorAction SilentlyContinue
                     $valorAnterior = 'AUSENTE'
                     if ($propAnterior) { $valorAnterior = [string]$propAnterior.DisabledComponents }
-                    if (-not (Test-Path -LiteralPath "C:\ScriptsLogs")) { New-Item -ItemType Directory -Path "C:\ScriptsLogs" -Force -ErrorAction Stop | Out-Null }
+                    if (-not (Test-Path -LiteralPath (Get-SupremoPastaLogs))) { New-Item -ItemType Directory -Path (Get-SupremoPastaLogs) -Force -ErrorAction Stop | Out-Null }
                     Set-Content -LiteralPath $bkpIpv6 -Value $valorAnterior -Encoding ASCII -ErrorAction Stop
                     Write-Log "Valor anterior de DisabledComponents guardado em $bkpIpv6 ($valorAnterior)." -Type Info
                 }
@@ -5531,8 +5448,7 @@ function Disable-IPv6 {
 
 function Clear-DNS {
     [CmdletBinding(SupportsShouldProcess = $true)]
-    param(
-    )
+    param()
     Write-Log "Iniciando limpeza de cache DNS..." -Type Info
     $activity = "Limpeza de Cache DNS"
     if ($PSCmdlet.ShouldProcess("cache DNS", "limpar")) {
@@ -5541,7 +5457,6 @@ function Clear-DNS {
             Write-Log "Executando 'ipconfig /flushdns'..." -Type Info
             if (-not (Test-ModoSimulacao)) {
                 $process = Start-Process -FilePath "ipconfig.exe" -ArgumentList "/flushdns" -WindowStyle Hidden -Wait -PassThru
-                $process.WaitForExit() # Garante que o processo termine antes de continuar
                 if ($process.ExitCode -ne 0) {
                     throw "Comando ipconfig /flushdns falhou com código de saída $($process.ExitCode)."
                 }
@@ -5560,8 +5475,7 @@ function Clear-DNS {
 
 function Clear-ARP {
     [CmdletBinding(SupportsShouldProcess = $true)]
-    param(
-    )
+    param()
     Write-Log "Iniciando limpeza de cache ARP..." -Type Info
     $activity = "Limpeza de Cache ARP"
     if ($PSCmdlet.ShouldProcess("cache ARP", "limpar")) {
@@ -5570,7 +5484,6 @@ function Clear-ARP {
             Write-Log "Executando 'netsh interface ip delete arpcache'..." -Type Info
             if (-not (Test-ModoSimulacao)) {
                 $process = Start-Process -FilePath "netsh.exe" -ArgumentList "interface ip delete arpcache" -WindowStyle Hidden -Wait -PassThru
-                $process.WaitForExit() # Garante que o processo termine antes de continuar
                 if ($process.ExitCode -ne 0) {
                     throw "Comando netsh interface ip delete arpcache falhou com código de saída $($process.ExitCode)."
                 }
@@ -5591,13 +5504,9 @@ function Clear-ARP {
 
 #region → FUNÇÕES DE DIAGNÓSTICO E INFORMAÇÕES (AJUSTADAS)
 
-# IMPORTANTE: Esta revisão assume que você tem uma função Write-Log definida que suporta o parâmetro -Type (ex: -Type Info, -Type Success, -Type TypeError).
-
 function Show-SystemInfo {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Exibindo informações do sistema..." -Type Info
     $activity = "Coletando Informações do Sistema"
 
@@ -5621,9 +5530,7 @@ function Show-SystemInfo {
 
 function Show-DiskUsage {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Exibindo uso do disco..." -Type Info
     $activity = "Coletando Uso do Disco"
 
@@ -5647,9 +5554,7 @@ function Show-DiskUsage {
 
 function Show-NetworkInfo {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Exibindo informações de rede..." -Type Info
     $activity = "Coletando Informações de Rede"
 
@@ -5683,42 +5588,26 @@ function Show-NetworkInfo {
 
 function Invoke-All-DiagnosticsAdvanced {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Iniciando todas as funções avançadas de diagnóstico e informações..." -Type Info
     $activity = "Diagnóstico Avançado"
-    $totalSteps = 7 # Número de funções chamadas
+    $etapas = @(
+        @{ Funcao = 'Show-SystemInfo';     Status = "Exibindo informações do sistema...";    Percentual = 10 }
+        @{ Funcao = 'Show-DiskUsage';      Status = "Exibindo uso do disco...";              Percentual = 25 }
+        @{ Funcao = 'Show-NetworkInfo';    Status = "Exibindo informações de rede...";       Percentual = 40 }
+        @{ Funcao = 'Invoke-SFC-Scan';     Status = "Executando verificação SFC...";         Percentual = 55 }
+        @{ Funcao = 'Invoke-DISM-Scan';    Status = "Executando verificação DISM...";        Percentual = 70 }
+        @{ Funcao = 'Test-SMART-Drives';   Status = "Testando saúde dos discos (SMART)..."; Percentual = 85 }
+        @{ Funcao = 'Test-Memory';         Status = "Agendando teste de memória...";         Percentual = 95 }
+    )
 
     if ($PSCmdlet.ShouldProcess("todas as funções de diagnóstico", "executar")) {
         try {
-            Grant-WriteProgress -Activity $activity -Status "Exibindo informações do sistema..." -PercentComplete 10
-            Write-Log "Chamando Show-SystemInfo..." -Type Info
-            Show-SystemInfo -WhatIf:(Test-ModoSimulacao)
-
-            Grant-WriteProgress -Activity $activity -Status "Exibindo uso do disco..." -PercentComplete 25
-            Write-Log "Chamando Show-DiskUsage..." -Type Info
-            Show-DiskUsage -WhatIf:(Test-ModoSimulacao)
-
-            Grant-WriteProgress -Activity $activity -Status "Exibindo informações de rede..." -PercentComplete 40
-            Write-Log "Chamando Show-NetworkInfo..." -Type Info
-            Show-NetworkInfo -WhatIf:(Test-ModoSimulacao)
-
-            Grant-WriteProgress -Activity $activity -Status "Executando verificação SFC..." -PercentComplete 55
-            Write-Log "Chamando Invoke-SFC-Scan..." -Type Info
-            Invoke-SFC-Scan -WhatIf:(Test-ModoSimulacao)
-
-            Grant-WriteProgress -Activity $activity -Status "Executando verificação DISM..." -PercentComplete 70
-            Write-Log "Chamando Invoke-DISM-Scan..." -Type Info
-            Invoke-DISM-Scan -WhatIf:(Test-ModoSimulacao)
-
-            Grant-WriteProgress -Activity $activity -Status "Testando saúde dos discos (SMART)..." -PercentComplete 85
-            Write-Log "Chamando Test-SMART-Drives..." -Type Info
-            Test-SMART-Drives -WhatIf:(Test-ModoSimulacao)
-
-            Grant-WriteProgress -Activity $activity -Status "Agendando teste de memória..." -PercentComplete 95
-            Write-Log "Chamando Test-Memory..." -Type Info
-            Test-Memory -WhatIf:(Test-ModoSimulacao)
+            foreach ($etapa in $etapas) {
+                Grant-WriteProgress -Activity $activity -Status $etapa.Status -PercentComplete $etapa.Percentual
+                Write-Log "Chamando $($etapa.Funcao)..." -Type Info
+                & $etapa.Funcao -WhatIf:(Test-ModoSimulacao)
+            }
 
             Write-Log "Todas as funções avançadas de diagnóstico e informações concluídas." -Type Success
 
@@ -5733,9 +5622,7 @@ function Invoke-All-DiagnosticsAdvanced {
 
 function Invoke-SFC-Scan {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Iniciando verificação SFC (System File Checker)..." -Type Info
     $activity = "Verificação SFC"
 
@@ -5763,9 +5650,7 @@ function Invoke-SFC-Scan {
 
 function Invoke-DISM-Scan {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Iniciando verificação DISM (Deployment Image Servicing and Management)..." -Type Info
     $activity = "Verificação DISM"
 
@@ -5793,9 +5678,7 @@ function Invoke-DISM-Scan {
 
 function Test-SMART-Drives {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Verificando saúde dos discos (SMART)..." -Type Info
     $activity = "Teste de Saúde SMART dos Discos"
 
@@ -5836,9 +5719,7 @@ function Test-SMART-Drives {
 
 function Test-Memory {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Iniciando agendamento de teste de memória..." -Type Info
     $activity = "Agendamento de Teste de Memória"
 
@@ -5867,10 +5748,8 @@ function Test-Memory {
 
 #region → FUNÇÕES DE TWEAKS DE PRIVACIDADE E REGISTRO (AJUSTADAS)
 
-# IMPORTANTE: Esta revisão assume que você tem uma função Write-Log definida que suporta o parâmetro -Type (ex: -Type Info, -Type Success, -Type TypeError).
-
 function Set-SystemTweaks {
-    [CmdletBinding(SupportsShouldProcess=$true, ConfirmImpact='High')] # Adicionado ConfirmImpact
+    [CmdletBinding(SupportsShouldProcess=$true, ConfirmImpact='High')]
     param(
         [Parameter(Mandatory=$false)]
         [switch]$ApplyPrivacyTweaks,
@@ -5882,29 +5761,21 @@ function Set-SystemTweaks {
         [switch]$ApplyExtraTweaks,
 
         [Parameter(Mandatory=$false)]
-        [switch]$RestoreDefaults # Usaremos a função Restore-ControlPanelTweaks para isso
+        [switch]$RestoreDefaults
     )
 
     Write-Log "Iniciando aplicação/restauração de tweaks no sistema..." -Type Info
 
-    # Regras de validação para evitar conflitos
     if ($ApplyPrivacyTweaks -and $RestoreDefaults) {
         Write-Log "Conflito: Não é possível aplicar tweaks de privacidade e restaurar padrões simultaneamente." -Type Error
         return
     }
-    # Adicione outras validações conforme necessário
 
-    # ---- Se o usuário quer restaurar padrões, chame a função específica de restauração ----
     if ($RestoreDefaults) {
         Write-Log "Executando restauração de configurações padrão..." -Type Info
-        Restore-ControlPanelTweaks # Chama a função que você já tem para restauração
-        return # Termina a função após a restauração
+        Restore-ControlPanelTweaks
+        return
     }
-
-    # ---- Dicionário consolidado para todas as alterações de "Grant-" ----
-    # Você pode manter este dicionário fora da função se preferir que ele seja global,
-    # ou construí-lo dinamicamente com base nos parâmetros.
-    # Para simplicidade, vou demonstrar como você combinaria os dicionários existentes.
 
     $allGrantTweaks = @{}
 
@@ -5923,8 +5794,6 @@ function Set-SystemTweaks {
 
     if ($ApplyPrivacyTweaks) {
         Write-Log "Preparando para aplicar tweaks de privacidade..." -Type Info
-        # Adicione aqui o conteúdo do dicionário $registryChanges de Grant-PrivacyTweaks
-        # Exemplo:
         $privacyChanges = @{
             "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection" = @{AllowTelemetry = 0; CommercialDataOptIn = 0; DoNotShowFeedbackNotifications = 1; MaxTelemetryAllowed = 0; UploadUserActivities = 0};
             "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection" = @{AllowTelemetry = 0; DoNotShowFeedbackNotifications = 1; MaxTelemetryAllowed = 0};
@@ -5961,15 +5830,12 @@ function Set-SystemTweaks {
 
     if ($ApplyControlPanelTweaks) {
         Write-Log "Preparando para aplicar tweaks do Painel de Controle/Explorer..." -Type Info
-        # Adicione aqui o conteúdo do dicionário $registryChanges de Grant-ControlPanelTweaks
-        # Certifique-se de que não há chaves duplicadas ou que os valores se sobreponham de forma indesejada.
-        # Se houver sobreposição, o último valor definido será o que prevalecerá.
         $cpTweaks = @{
             "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" = @{NoControlPanel = 0; NoViewContextMenu = 0; NoDesktop = 0; NoFind = 0};
             "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced" = @{Start_JumpListsItems = 0; IconsOnly = 1; ScanNetDrives = 0; HideFileExt = 0; ShowSuperHidden = 1; DisableShake = 1; DontShowNewInstall = 1; LaunchTo = 0; AutoArrange = 0};
             "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer" = @{HubMode = 1; ShowRecent = 0; ShowFrequent = 0; Link = 0};
             "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Ribbon" = @{QatExclude = 1};
-            "HKCU:\Control Panel\Desktop" = @{WindowArrangementActive = 0; MouseWheelRouting = 0; UserPreferencesMask = [byte[]](0x90,0x12,0x03,0x80,0x10,0x00,0x00,0x00)}; # REG_BINARY (antes era DWORD e corrompia o tipo)
+            "HKCU:\Control Panel\Desktop" = @{WindowArrangementActive = 0; MouseWheelRouting = 0; UserPreferencesMask = [byte[]](0x90,0x12,0x03,0x80,0x10,0x00,0x00,0x00)}; # precisa ser REG_BINARY: gravar como DWORD corrompe o valor
             "HKCU:\Control Panel\Desktop\WindowMetrics" = @{MinAnimate = 0};
         }
         Merge-RegTweaks -Destino $allGrantTweaks -Origem $cpTweaks
@@ -5977,7 +5843,6 @@ function Set-SystemTweaks {
 
     if ($ApplyExtraTweaks) {
         Write-Log "Preparando para aplicar tweaks extras de otimização e segurança..." -Type Info
-        # Adicione aqui o conteúdo do dicionário $registryChanges de Grant-ExtraTweaks
         # Fora desta lista: WbioSrvc (Windows Hello), NlaSvc (detecção de rede), AeLookupSvc (chave
         # inexistente) e o descritor de segurança (SD) do TaskCache, que era inválido.
         $extraTweaks = @{
@@ -6011,7 +5876,6 @@ function Set-SystemTweaks {
         Merge-RegTweaks -Destino $allGrantTweaks -Origem $extraTweaks
     }
 
-    # Só continue se algum tweak foi selecionado para ser aplicado
     if ($allGrantTweaks.Count -eq 0) {
         Write-Log "Nenhum conjunto de tweaks 'Grant' foi selecionado para aplicação." -Type Info
         return
@@ -6071,12 +5935,9 @@ function Set-SystemTweaks {
 }
 
 # ---------------------------------------------------------------------------
-# IMPLEMENTAÇÃO das antigas Grant-*Tweaks (antes eram funções-fantasma: chamadas
-# em Invoke-Colegio, Invoke-Tweaks, Show-UtilitiesMenu, Show-FullMaintenage e no
-# bloco EXECUÇÃO PRINCIPAL, porém NUNCA definidas -> quebravam esses caminhos).
-# Reaproveitam integralmente os dicionários de registro já existentes e testados
-# dentro de Set-SystemTweaks, via seus switches -Apply*Tweaks. -Confirm:$false pra
-# não travar as rotinas com o prompt do ConfirmImpact='High' de Set-SystemTweaks.
+# Grant-*Tweaks reaproveitam os dicionários de registro de Set-SystemTweaks via
+# seus switches -Apply*Tweaks. -Confirm:$false evita travar as rotinas com o
+# prompt do ConfirmImpact='High' de Set-SystemTweaks.
 # ---------------------------------------------------------------------------
 function Set-PrivacyBaseline {
     <#
@@ -6333,9 +6194,7 @@ function Enable-PrivacyHardening {
 
 function Disable-Cortana-AndSearch {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Iniciando desativação de Cortana, Windows Search, Telemetria e Relatórios de Erro..." -Type Info
     $activity = "Desativando Cortana e Busca"
 
@@ -6406,8 +6265,7 @@ function Disable-UAC {
 
 function Disable-ActionCenter-Notifications {
     [CmdletBinding(SupportsShouldProcess = $true)]
-    param(
-    )
+    param()
     Write-Log "Iniciando desabilitação do Action Center e notificações..." -Type Info
     $activity = "Desativando Notificações e Action Center"
     if ($PSCmdlet.ShouldProcess("Action Center e Notificações", "desativar")) {
@@ -6478,14 +6336,12 @@ function Grant-SystemOptimizations {
 
     if ($PSCmdlet.ShouldProcess("otimizações do sistema", "executar")) {
         try {
-            # Otimizar inicialização (Boot Optimization)
             $currentStep++
             Grant-WriteProgress -Activity $activity -Status "Otimizando inicialização do sistema..." -PercentComplete (($currentStep / $totalSteps) * 100)
             Write-Log "Verificando otimização de inicialização (Boot Optimization)..." -Type Info
             try {
                 $bootKey = "HKLM:\SOFTWARE\Microsoft\Dfrg\BootOptimizeFunction"
                 if (Test-Path -LiteralPath $bootKey) {
-                    # Habilita otimização de inicialização (se desabilitado)
                     Set-ItemProperty -Path $bootKey -Name "Enable" -Value "Y" -Force -ErrorAction Stop
                     Write-Log "Otimização de inicialização configurada para 'Y'." -Type Success
                 } else {
@@ -6515,9 +6371,8 @@ function Grant-SystemOptimizations {
             Write-Log "Desativando despejos de memória..." -Type Info
             try {
                 Write-Log "ATENÇÃO: sem despejo de memória (CrashDump) não haverá dados para diagnosticar travas e telas azuis." -Type Warning
-                # Configura CrashDump para 0 (nenhum despejo)
                 Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl" -Name "CrashDumpEnabled" -Value 0 -Type DWord -Force -ErrorAction Stop
-                # Configura AutoReboot para 0 (não reiniciar automaticamente após BSOD)
+                # AutoReboot=0: depois de uma tela azul o PC fica parado na tela (não reinicia sozinho)
                 Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl" -Name "AutoReboot" -Value 0 -Type DWord -Force -ErrorAction Stop
                 Write-Log "Despejos de memória desativados." -Type Success
             } catch {
@@ -6565,7 +6420,6 @@ function Grant-GPORegistrySettings {
             }
         }
     }
-    # Configuração de ShellFeedsTaskbarViewMode
     try {
         $feedsPath = "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Feeds"
         if ($PSCmdlet.ShouldProcess($feedsPath, "configurar ShellFeedsTaskbarViewMode")) {
@@ -6581,39 +6435,9 @@ function Grant-GPORegistrySettings {
     }
 }
 
-function Show-PersonalizationMenu {
-    <#
-    .SYNOPSIS
-        Exibe um menu interativo para ajustes de aparência e personalização.
-    .DESCRIPTION
-        Este menu permite ao usuário escolher e aplicar várias configurações
-        visuais do Windows. As ações são executadas por funções auxiliares.
-        Esta função foi movida para o escopo global para melhor organização.
-    #>
-    do {
-        Clear-Host
-        Write-Host "`n[APARÊNCIA E PERSONALIZAÇÃO]" -ForegroundColor Cyan
-        Write-Host " A) Aplicar tema escuro"
-        Write-Host " B) Mostrar segundos no relógio da barra de tarefas"
-        Write-Host " C) Aplicar visual de performance"
-        Write-Host " D) Restaurar menu de contexto clássico (Windows 11)"
-        Write-Host " X) Voltar"
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Enable-DarkTheme } # Assumindo que Enable-DarkTheme será uma função separada
-            'B' { Enable-TaskbarSeconds } # Assumindo que Enable-TaskbarSeconds será uma função separada
-            'C' { Set-PerformanceTheme } # Já corrigida abaixo
-            'D' { Enable-ClassicContextMenu } # Assumindo que Enable-ClassicContextMenu será uma função separada
-            'X' { return }
-            default { Write-Host 'Opção inválida' -ForegroundColor Yellow; Start-Sleep -Seconds 1 }
-        }
-        Show-SuccessMessage
-    } while ($true)
-}
-
 function Grant-UITweaks {
     [CmdletBinding(SupportsShouldProcess = $true)]
-    param()  # usa a config global $ScriptConfig (antes um param [hashtable]$ScriptConfig sombreava o global e zerava a função quando chamada sem argumento)
+    param()  # sem parâmetros: um param $ScriptConfig sombrearia a config global
 
     Write-Log "Aplicando ajustes na interface do usuário (UI)..." -Type Info
     $activity = "Ajustes de UI"
@@ -6781,11 +6605,9 @@ function Optimize-ExplorerPerformance {
     Write-Log "Otimizando Windows Explorer para desempenho..." -Type Info
     if ($PSCmdlet.ShouldProcess("Windows Explorer", "otimizar")) {
         try {
-            # Desativar animações e efeitos visuais
             reg.exe add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v ListviewAlphaSelect /t REG_DWORD /d 0 /f | Out-Null
             reg.exe add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v ListviewShadow /t REG_DWORD /d 0 /f | Out-Null
             reg.exe add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v TaskbarAnimations /t REG_DWORD /d 0 /f | Out-Null
-            # Desativar painel de detalhes e de visualização
             reg.exe add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Modules\GlobalSettings\Sizer" /v DetailsContainerSizer /t REG_BINARY /d 00000000000000000000000000000000 /f | Out-Null # Desativar painel de detalhes
             reg.exe add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Modules\GlobalSettings\PreviewPaneSizer" /v PreviewPaneSizer /t REG_BINARY /d 00000000000000000000000000000000 /f | Out-Null # Desativar painel de visualização
             Write-Log "Windows Explorer otimizado para desempenho." -Type Success
@@ -6798,7 +6620,7 @@ function Optimize-ExplorerPerformance {
 function New-SystemRestorePoint {
     Write-Log "Criando ponto de restauração do sistema..." -Type Warning
     try {
-        # #9: garante Proteção do Sistema ligada no drive do sistema e remove o throttle de 24h
+        # Garante Proteção do Sistema ligada no drive do sistema e remove o throttle de 24h
         # entre pontos — senão o Checkpoint-Computer falha/ignora silenciosamente e a rede de
         # segurança nunca existe de fato.
         try { Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction SilentlyContinue } catch {}
@@ -6892,7 +6714,7 @@ function Disable-UnnecessaryServices {
 function Update-WindowsAndDrivers {
     Write-Log "Verificando e instalando atualizações do Windows..." -Type Warning
     try {
-        # #8: só instala o módulo se ausente; falha de módulo/rede é tratada sem derrubar a rotina.
+        # Só instala o módulo se ausente; falha de módulo/rede é tratada sem derrubar a rotina.
         if (-not (Get-Module -ListAvailable -Name PSWindowsUpdate)) {
             Write-Log "Instalando módulo PSWindowsUpdate..." -Type Info
             Install-Module PSWindowsUpdate -Force -Scope CurrentUser -ErrorAction Stop
@@ -6905,7 +6727,7 @@ function Update-WindowsAndDrivers {
         Write-Log "Erro ao atualizar o Windows (PSWindowsUpdate indisponível?): $_" -Type Error
     }
     try {
-        # #8: guard de winget — em LTSC/Windows recém-instalado o winget pode não existir.
+        # Guard de winget — em LTSC/Windows recém-instalado o winget pode não existir.
         if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
             Write-Log "winget não encontrado — pulando atualização de drivers via winget." -Type Warning
         } else {
@@ -7106,8 +6928,6 @@ function Set-OptimizedPowerPlan {
 #endregion
 
 function Remove-OneDrive-AndRestoreFolders {
-    # CORREÇÃO #8 (auditoria): esta função destrutiva era a única de remoção SEM ShouldProcess.
-    # Agora suporta -WhatIf/-Confirm e pede confirmação por ser de alto impacto.
     [CmdletBinding(SupportsShouldProcess=$true, ConfirmImpact='High')]
     param()
     Write-Log "Removendo OneDrive e restaurando pastas padrão..." -Type Warning
@@ -7147,15 +6967,12 @@ Write-Output "Removing OneDrive leftovers"
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:localappdata\Microsoft\OneDrive"
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:programdata\Microsoft OneDrive"
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:systemdrive\OneDriveTemp"
-# check if directory is empty before removing:
 If ((Test-Path "$env:userprofile\OneDrive") -and ((Get-ChildItem "$env:userprofile\OneDrive" -Recurse -Force -ErrorAction SilentlyContinue | Measure-Object).Count -eq 0)) {
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:userprofile\OneDrive"
 }
 
-# CORREÇÃO #10 (auditoria): estender a limpeza de sobras do OneDrive para TODOS os
-# perfis de usuário, de forma SEGURA. A pasta "OneDrive" de cada perfil só é apagada
-# se estiver VAZIA (evita destruir arquivos ainda sincronizados). As sobras de cache
-# em AppData\Local\Microsoft\OneDrive são seguras de remover.
+# A pasta "OneDrive" de cada perfil só é apagada se estiver VAZIA (evita destruir
+# arquivos ainda sincronizados); o cache em AppData\Local\Microsoft\OneDrive é seguro de remover.
 Write-Output "Removendo sobras do OneDrive de todos os perfis de usuario (seguro, so pasta vazia)"
 Get-ChildItem -Path "$env:SystemDrive\Users" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
     $profileOneDrive = Join-Path $_.FullName "OneDrive"
@@ -7259,29 +7076,29 @@ Write-Log "Digite o caminho da pasta onde está o backup do registro:" -Type Inf
     else { Write-Log "Restauração concluída com $falhas falha(s). Verifique o log." -Type Error }
 }
 
-function Invoke-WindowsActivator {
-    Clear-Host
-Write-Log "==== ATIVAÇÃO DO WINDOWS ====" -Type Info
-Write-Log "Executando script de ativação oficial (get.activated.win)..." -Type Warning
+# Scripts externos pedem console e janela próprios (interação, WPF, ReadKey). Dentro do runspace da GUI
+# não há console, então rodam num Windows PowerShell novo e visível; ele herda a elevação deste processo.
+function Start-ScriptExternoInterativo {
+    param([Parameter(Mandatory)][string]$Nome, [Parameter(Mandatory)][string]$Url)
+    Write-Log "Abrindo $Nome numa janela própria do PowerShell (origem: $Url)..." -Type Warning
     try {
-        irm https://get.activated.win | iex
-        Write-Log "Script de ativação executado com sucesso." -Type Success
+        $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $comando = "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm '$Url' | iex"
+        Start-Process -FilePath $ps51 -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-Command', $comando) -ErrorAction Stop
+        Write-Log "$Nome aberto em outra janela; acompanhe e feche por lá." -Type Success
     } catch {
-        Write-Log "Erro ao executar o script de ativação: $_" -Type Error
+        Write-Log "Erro ao abrir ${Nome}: $($_.Exception.Message)" -Type Error
     }
-    
+}
+
+function Invoke-WindowsActivator {
+    Write-Log "==== ATIVAÇÃO DO WINDOWS ====" -Type Info
+    Start-ScriptExternoInterativo -Nome 'o ativador get.activated.win' -Url 'https://get.activated.win'
 }
 
 function Invoke-ChrisTitusToolbox {
-    Clear-Host
-Write-Log "==== CHRIS TITUS TOOLBOX ====" -Type Info
-Write-Log "Executando toolbox oficial do site christitus.com..." -Type Warning
-    try {
-        irm christitus.com/win | iex
-        Write-Log "Chris Titus Toolbox executado com sucesso." -Type Success
-    } catch {
-        Write-Log "Erro ao executar o script do Chris Titus: $_" -Type Error
-    }
+    Write-Log "==== CHRIS TITUS TOOLBOX ====" -Type Info
+    Start-ScriptExternoInterativo -Nome 'o Chris Titus Toolbox' -Url 'https://christitus.com/win'
 }
 
 function Update-ScriptFromCloud {
@@ -7334,9 +7151,8 @@ function Restore-DefaultUAC {
     Write-Log "Tentando restaurar as configurações padrão do UAC..." -Type Warning
 
     try {
-        # Define EnableLUA para 1 para ativar o UAC
         Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name "EnableLUA" -Value 1 -Force -ErrorAction Stop | Out-Null
-        # Define ConsentPromptBehaviorAdmin para 5 (padrão) para o prompt de consentimento para administradores
+        # ConsentPromptBehaviorAdmin = 5 é o valor padrão do Windows
         Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name "ConsentPromptBehaviorAdmin" -Value 5 -Force -ErrorAction Stop | Out-Null
 
         Write-Log "UAC restaurado para as configurações padrão com sucesso. Será necessário reiniciar para que as alterações tenham efeito completo." -Type Success
@@ -7354,7 +7170,7 @@ function Restore-DefaultIPv6 {
     if (-not $PSCmdlet.ShouldProcess("IPv6", "restaurar DisabledComponents anterior")) { return }
     try {
         $chave = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters"
-        $bkp = "C:\ScriptsLogs\ipv6_DisabledComponents.bak"
+        $bkp = Get-SupremoBackupIPv6
         $anterior = $null
         if (Test-Path -LiteralPath $bkp) {
             $anterior = (Get-Content -LiteralPath $bkp -ErrorAction Stop | Select-Object -First 1)
@@ -7413,7 +7229,7 @@ function Grant-ActionCenter-Notifications {
 }
 
 function Enable-SMBv1 {
-    # Habilita o SMBv1 DE FATO (antes, sem o switch, a função desativava). Alto risco: só para redes antigas.
+    # Habilita o SMBv1 de fato. Alto risco: só para redes antigas.
     # O switch -EnableSMBv1 continua aceito por compatibilidade e é redundante.
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
     param([switch]$EnableSMBv1)
@@ -7526,10 +7342,8 @@ function Restore-BloatwareSafe {
     Show-SuccessMessage
 }
 
-# IMPLEMENTAÇÃO (antes era função-fantasma: chamada em Invoke-Undo e no ramo
-# -RestoreDefaults de Set-SystemTweaks, mas nunca definida). Restore FOCADA apenas
-# das chaves de Painel de Controle/Explorer para o padrão do Windows — os mesmos
-# valores-padrão já autorados na seção "Explorer e Visual FX" de Restore-SystemDefaults.
+# Restauração focada apenas nas chaves de Painel de Controle/Explorer, com os mesmos
+# valores-padrão da seção "Explorer e Visual FX" de Restore-SystemDefaults.
 function Restore-ControlPanelTweaks {
     [CmdletBinding(SupportsShouldProcess=$true)]
     param()
@@ -7686,7 +7500,6 @@ function Restore-SystemDefaults {
             foreach ($path in $restoreDefaults.Keys) {
                 $currentChange++
                 $percentComplete = ($currentChange / $totalChanges) * 100
-                # Usar Grant-WriteProgress se disponível
                 Grant-WriteProgress -Activity $activity -Status "Processando caminho: $path" -PercentComplete $percentComplete
 
                 # Não precisamos criar a chave aqui, pois estamos restaurando valores em chaves que deveriam existir.
@@ -7734,7 +7547,7 @@ try {
         Write-Log -Message "=== MODO SIMULAÇÃO (WhatIf) ATIVADO ===" -Type Warning
     }
 
-    # 2) Criar ponto de restauração (se solicitado)
+    # Criar ponto de restauração (se solicitado)
     if ($CreateRestorePoint) {
         Write-Log -Message "Iniciando criação do Restore Point..." -Type Info
 
@@ -7749,7 +7562,7 @@ try {
         Write-Log -Message "Ponto de restauração solicitado." -Type Success
     }
 
-    # 3) Rodar remoção de bloatware
+    # Remoção de bloatware
     if ($RunBloatwareRemoval -or $RunAllCleanup) {
         Write-Log -Message "Iniciando remoção de bloatware..." -Type Info 
         # Invoke-Bloatware não aceita -WhatIf: em simulação a etapa não é executada
@@ -7757,7 +7570,7 @@ try {
         if ($WhatIf) { Write-Log -Message "Simulação: Invoke-Bloatware não suporta -WhatIf, etapa não executada." -Type Warning } else { Invoke-Bloatware @p }
     }
 
-    # 4) Rodar ajustes de privacidade
+    # Ajustes de privacidade
     if ($RunPrivacyTweaks -or $RunAllCleanup) {
         Write-Log -Message "Aplicando tweaks de privacidade..." -Type Info 
         # Grant-PrivacyTweaks não aceita -WhatIf: em simulação a etapa não é executada
@@ -7765,49 +7578,44 @@ try {
         if ($WhatIf) { Write-Log -Message "Simulação: Grant-PrivacyTweaks não suporta -WhatIf, etapa não executada." -Type Warning } else { Grant-PrivacyTweaks @p }
     }
 
-    # 5) Rodar otimização de rede
+    # Otimização de rede
     if ($RunNetworkOptimization -or $RunAllCleanup) {
         Write-Log -Message "Aplicando otimizações de rede..." -Type Info
         $p = @{}; if ($WhatIf) { $p.WhatIf = $true }
         Optimize-NetworkPerformance @p
     }
 
-    # 6) Instalar aplicativos (se solicitado) - Assumindo que Install-Applications existe em outro trecho
-    # if ($RunAppInstallation) {
-    #     Write-Log -Message "Iniciando instalação de aplicativos..." -Type Info
-    #     Install-Applications @($(if ($WhatIf) { @{WhatIf=$true} } else { @{} }))
-    # }
+    # -RunAppInstallation e -RemoveCopilot são aceitos na linha de comando, mas ainda não fazem nada
+    # (o segundo só registra a mensagem); os parâmetros ficam para não quebrar tarefas agendadas.
 
-    # 7) Rodar diagnósticos (se solicitado)
+    # Diagnósticos
     if ($RunDiagnostics) {
         Write-Log -Message "Executando diagnósticos do sistema..." -Type Info
         $p = @{}; if ($WhatIf) { $p.WhatIf = $true }
         Invoke-All-DiagnosticsAdvanced @p
     }
 
-    # 8) Remover Copilot (se solicitado)
+    # Remover Copilot (só registra a mensagem; não executa nenhuma remoção)
     if ($RemoveCopilot) {
         Write-Log -Message "Removendo Windows Copilot..." -Type Info
-        # Assume que a função Remove-SystemBloatwareexiste e será chamada aqui
-        # Remove-SystemBloatware@($(if ($WhatIf) { @{WhatIf=$true} } else { @{} }))
     }
 
-    # 9) Desativar Recall (se solicitado)
+    # Desativar Recall
     if ($DisableRecall) {
         Write-Log -Message "Desativando Windows Recall..." -Type Info
         $p = @{}; if ($WhatIf) { $p.WhatIf = $true }
         Disable-WindowsRecall @p
     }
 
-    # 10) Executar Windows Update (se solicitado)
+    # Windows Update
     if ($RunWindowsUpdate) {
         Write-Log -Message "Iniciando gerenciamento de atualizações do Windows..." -Type Info
-        # Assinatura nova: [-Modo Todas|Criticas|Listar] [-AutoReboot]; aqui só as críticas, sem reinício automático
+        # Só as críticas, sem reinício automático (Grant-WindowsUpdates aceita -Modo Todas|Criticas|Listar e -AutoReboot)
         $p = @{ Modo = 'Criticas' }; if ($WhatIf) { $p.WhatIf = $true }
         Grant-WindowsUpdates @p
     }
 
-    # 11) Aplicar plano de energia otimizado (se solicitado)
+    # Plano de energia otimizado
     if ($ApplyOptimizedPowerPlan) {
         Write-Log -Message "Aplicando plano de energia otimizado..." -Type Info
         $p = @{}; if ($WhatIf) { $p.WhatIf = $true }
@@ -7823,19 +7631,6 @@ catch {
 }
 #endregion
 
-# Funções de Controle do Menu (Podem ser simples chamadas de cmdlet)
-function Restart-ComputerConfirmation {
-    Write-Log "Reiniciando o computador em 5 segundos..." -Type Info
-    Start-Sleep -Seconds 5
-    Restart-Computer -Force -Confirm:$false
-}
-
-function Stop-ComputerConfirmation {
-    Write-Log "Desligando o computador em 5 segundos..." -Type Info
-    Start-Sleep -Seconds 5
-    Stop-Computer -Force -Confirm:$false
-}
-
 #region → MENUS
 
 function Show-FullMaintenance {
@@ -7845,34 +7640,25 @@ Write-Log "        INICIANDO MANUTENÇÃO COMPLETA        " -Type Info
 Write-Log "=============================================" -Type Info
     Write-Log "Iniciando Manutenção Completa..." Yellow
 
-    # Sequência lógica de chamadas aos novos menus e funções
-    # A maioria dos menus já tem sua própria opção de "Executar Todos" (Opção 1)
-    # Então, vamos simular a seleção da Opção 1 dentro de cada submenu
-    # Nota: Show-MainMenu não tem "Executar Todos", suas opções são os submenus em si.
+    # Sequência fixa da manutenção completa; não depende das opções dos submenus.
 
 Write-Log "Executando: Menu de Instalação de Programas (Opção 1 - Todas as Ferramentas)..." -Type Success
-    # Chamando a função Install-Applications que está dentro de Show-InstallationMenu opção 1
     Install-Applications
     Install-PortableApps
-    # Se Show-InstallationMenu tivesse outras funções que não estivessem em Install-Applications,
-    # ou uma opção de "Executar Todas" mais abrangente, chamaria essa opção aqui.
     Start-Sleep 2
 
 Write-Log "Executando: Menu de Rede e Impressoras (Opção 1 - Todas as Configurações de Rede)..." -Type Success
-    # Chamando as funções que estão dentro de Show-NetworkMenu opção 1
     Install-NetworkPrinters
     Invoke-ContasEscola
     Optimize-NetworkPerformance
     Start-Sleep 2
 
 Write-Log "Executando: Menu de Configurações Avançadas (Opção 1 - Todas as Configurações)..." -Type Success
-    # Chamando as funções que estão dentro de Show-AdvancedSettingsMenu opção 1
     Disable-SMBv1
     Grant-HardenOfficeMacros
     Start-Sleep 2
 
 Write-Log "Executando: Menu de Utilitários do Sistema (Opção 1 - Todas as Tarefas de Otimização)..." -Type Success
-    # Chamando as funções que estão dentro de Show-UtilitiesMenu opção 1
     Invoke-BloatwareReview
 
     Remove-OneDrive-AndRestoreFolders
@@ -7885,7 +7671,6 @@ Write-Log "Executando: Menu de Utilitários do Sistema (Opção 1 - Todas as Tar
     Start-Sleep 2
 
 Write-Log "Executando: Menu de Diagnóstico e Informações (Opção 1 - Todas as Verificações)..." -Type Success
-    # Chamando as funções que estão dentro de Show-DiagnosticsMenu opção 1
     sfc /scannow
     Dism /Online /Cleanup-Image /RestoreHealth
     # Chkdsk é omitido aqui por requerer reboot
@@ -7944,7 +7729,6 @@ Write-Log "Executando: Todos os Ajustes de Personalização..." -Type Warning
 Write-Log "Todos os Ajustes de Personalização Concluídos!" -Type Success
                 [Console]::ReadKey($true) | Out-Null
             }
-            'x' { return }
             'X' { return }
             default {
 Write-Log "`nOpção inválida! Pressione qualquer tecla para continuar." -Type Error
@@ -7955,83 +7739,35 @@ Write-Log "`nOpção inválida! Pressione qualquer tecla para continuar." -Type 
 }
 
 function Show-AdvancedSettingsMenu {
-    do {
-        Clear-Host
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " MENU: CONFIGURAÇÕES AVANÇADAS" -ForegroundColor Cyan
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " A) Ajustar Tema para Desempenho"
-        Write-Host " B) Aplicar Configurações de GPO e Registro"
-        Write-Host " C) Desativar UAC"
-        Write-Host " D) Habilitar Fim de Tarefa na Barra de Tarefas"
-        Write-Host " E) Habilitar Histórico da Área de Transferência"
-        Write-Host " F) Habilitar Menu de Contexto Clássico"
-        Write-Host " G) Aplicar Plano de Energia Alto Desempenho"
-        Write-Host " H) Habilitar Reforço de Segurança do Windows"
-        Write-Host " I) Habilitar Segundos na Barra de Tarefas"
-        Write-Host " J) Habilitar SMBv1 (se necessário para redes antigas)"
-        Write-Host " K) Habilitar Sudo (se disponível e desejado)"
-        Write-Host " M) Otimizações Gerais de Sistema"
-        Write-Host " N) Otimizar Desempenho do Explorer"
-        Write-Host " O) Otimizar Volumes (Desfragmentar/ReTrim)"
-        Write-Host " P) Personalização e Novos Recursos (submenu)"
-        Write-Host " Q) Renomear Notebook"
-        Write-Host " Z) Rotina Completa (Executa todas as opções acima)" -ForegroundColor Green
-        Write-Host " X) Voltar ao menu anterior" -ForegroundColor Red
-        Write-Host "=============================================" -ForegroundColor Cyan
-
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Set-PerformanceTheme; Show-SuccessMessage }
-            'B' { Grant-GPORegistrySettings; Show-SuccessMessage }
-            'C' { Disable-UAC; Show-SuccessMessage }
-            'D' { Enable-TaskbarEndTask; Show-SuccessMessage }
-            'E' { Enable-ClipboardHistory; Show-SuccessMessage }
-            'F' { Enable-ClassicContextMenu; Show-SuccessMessage }
-            'G' { Set-OptimizedPowerPlan; Show-SuccessMessage }
-            'H' { Enable-WindowsHardening; Show-SuccessMessage }
-            'I' { Enable-TaskbarSeconds; Show-SuccessMessage }
-            'J' { Enable-SMBv1; Show-SuccessMessage }
-            'K' { Enable-Sudo; Show-SuccessMessage }
-            'M' { Grant-SystemOptimizations; Show-SuccessMessage }
-            'N' { Optimize-ExplorerPerformance; Show-SuccessMessage }
-            'O' { Optimize-Volumes; Show-SuccessMessage }
-            'P' { Show-PersonalizationTweaksMenu } # NOVO: submenu de personalização (antes só acessível via menu órfão)
-            'Q' { Rename-Notebook; Show-SuccessMessage }
-            'Z' { Invoke-Tweaks; Show-SuccessMessage } # Chama o orquestrador de tweaks
-            'X' { return }
-            default {
-                Write-Host 'Opção inválida. Pressione qualquer tecla para continuar...' -ForegroundColor Yellow
-                $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
-            }
-        }
-    } while ($true)
+    Show-MenuSupremo -Titulo 'MENU: CONFIGURAÇÕES AVANÇADAS' -Itens @(
+        @{ Tecla = 'A'; Rotulo = 'Ajustar Tema para Desempenho'; Acao = { Set-PerformanceTheme } }
+        @{ Tecla = 'B'; Rotulo = 'Aplicar Configurações de GPO e Registro'; Acao = { Grant-GPORegistrySettings } }
+        @{ Tecla = 'C'; Rotulo = 'Desativar UAC'; Acao = { Disable-UAC } }
+        @{ Tecla = 'D'; Rotulo = 'Habilitar Fim de Tarefa na Barra de Tarefas'; Acao = { Enable-TaskbarEndTask } }
+        @{ Tecla = 'E'; Rotulo = 'Habilitar Histórico da Área de Transferência'; Acao = { Enable-ClipboardHistory } }
+        @{ Tecla = 'F'; Rotulo = 'Habilitar Menu de Contexto Clássico'; Acao = { Enable-ClassicContextMenu } }
+        @{ Tecla = 'G'; Rotulo = 'Aplicar Plano de Energia Alto Desempenho'; Acao = { Set-OptimizedPowerPlan } }
+        @{ Tecla = 'H'; Rotulo = 'Habilitar Reforço de Segurança do Windows'; Acao = { Enable-WindowsHardening } }
+        @{ Tecla = 'I'; Rotulo = 'Habilitar Segundos na Barra de Tarefas'; Acao = { Enable-TaskbarSeconds } }
+        @{ Tecla = 'J'; Rotulo = 'Habilitar SMBv1 (se necessário para redes antigas)'; Acao = { Enable-SMBv1 } }
+        @{ Tecla = 'K'; Rotulo = 'Habilitar Sudo (se disponível e desejado)'; Acao = { Enable-Sudo } }
+        @{ Tecla = 'M'; Rotulo = 'Otimizações Gerais de Sistema'; Acao = { Grant-SystemOptimizations } }
+        @{ Tecla = 'N'; Rotulo = 'Otimizar Desempenho do Explorer'; Acao = { Optimize-ExplorerPerformance } }
+        @{ Tecla = 'O'; Rotulo = 'Otimizar Volumes (Desfragmentar/ReTrim)'; Acao = { Optimize-Volumes } }
+        @{ Tecla = 'P'; Rotulo = 'Personalização e Novos Recursos (submenu)'; Acao = { Show-PersonalizationTweaksMenu }; Sucesso = $false }
+        @{ Tecla = 'Q'; Rotulo = 'Renomear Notebook'; Acao = { Rename-Notebook } }
+        @{ Tecla = 'Z'; Rotulo = 'Rotina Completa (Executa todas as opções acima)'; Cor = 'Green'; Acao = { Invoke-Tweaks } }
+        @{ Tecla = 'X'; Rotulo = 'Voltar ao menu anterior'; Cor = 'Red' }
+    )
 }
 
 function Show-AppsMenu {
-    do {
-        Clear-Host
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " MENU: INSTALAÇÃO E FERRAMENTAS" -ForegroundColor Cyan
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " A) Atualizar Windows e Drivers (PSWindowsUpdate + winget)"
-        Write-Host " B) Desinstalar Aplicativos UWP (Microsoft Store)"
-        Write-Host " C) Gerenciar Programas e Recursos (Abrir)"
-        Write-Host " D) Instalar Aplicativos (escolher da lista)"
-        Write-Host " E) Instalar/Atualizar PowerShell"
-        Write-Host " F) Reparar Print/Ferramenta de Captura + Instalar Lightshot"
-        Write-Host " Z) Rotina Completa (Executa todas as opções relacionadas)" -ForegroundColor Green
-        Write-Host " X) Voltar ao menu anterior" -ForegroundColor Red
-        Write-Host "=============================================" -ForegroundColor Cyan
-
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Update-WindowsAndDrivers; Show-SuccessMessage }   # NOVO: função órfã, agora acessível
-            'B' { Start-Process "ms-settings:appsfeatures"; Show-SuccessMessage } # Abre "Aplicativos e Recursos" (UWP)
-            'C' { Start-Process "appwiz.cpl"; Show-SuccessMessage } # Abre "Programas e Recursos"
-            'D' {
-                # NOVO: abre o seletor com checkbox (Show-AppInstallPicker) em vez de instalar
-                # a lista inteira direto -- deixa escolher quais apps instalar antes de rodar.
+    Show-MenuSupremo -Titulo 'MENU: INSTALAÇÃO E FERRAMENTAS' -Itens @(
+        @{ Tecla = 'A'; Rotulo = 'Atualizar Windows e Drivers (PSWindowsUpdate + winget)'; Acao = { Update-WindowsAndDrivers } }
+        @{ Tecla = 'B'; Rotulo = 'Desinstalar Aplicativos UWP (Microsoft Store)'; Acao = { Start-Process "ms-settings:appsfeatures" } }
+        @{ Tecla = 'C'; Rotulo = 'Gerenciar Programas e Recursos (Abrir)'; Acao = { Start-Process "appwiz.cpl" } }
+        @{ Tecla = 'D'; Rotulo = 'Instalar Aplicativos (escolher da lista)'; Sucesso = $false; Acao = {
+                # Seletor com checkbox: deixa escolher quais apps instalar antes de rodar.
                 $appsEscolhidos = Show-AppInstallPicker
                 if ($null -eq $appsEscolhidos -or $appsEscolhidos.Count -eq 0) {
                     Write-Host 'Nenhum aplicativo selecionado. Instalação cancelada.' -ForegroundColor Yellow
@@ -8040,456 +7776,294 @@ function Show-AppsMenu {
                     Install-Applications -Apps $appsEscolhidos
                     Show-SuccessMessage
                 }
-            }
-            'E' { Update-PowerShell; Show-SuccessMessage }          # NOVO: função órfã, agora acessível
-            'F' { Invoke-ScreenshotToolFix; Show-SuccessMessage }
-            'Z' { Invoke-AppsAndTools; Show-SuccessMessage } # Chama o orquestrador
-            'X' { return }
-            default {
-                Write-Host 'Opção inválida. Pressione qualquer tecla para continuar...' -ForegroundColor Yellow
-                $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
-            }
-        }
-    } while ($true)
+            } }
+        @{ Tecla = 'E'; Rotulo = 'Instalar/Atualizar PowerShell'; Acao = { Update-PowerShell } }
+        @{ Tecla = 'F'; Rotulo = 'Reparar Print/Ferramenta de Captura + Instalar Lightshot'; Acao = { Invoke-ScreenshotToolFix } }
+        @{ Tecla = 'Z'; Rotulo = 'Rotina Completa (Executa todas as opções relacionadas)'; Cor = 'Green'; Acao = { Invoke-AppsAndTools } }
+        @{ Tecla = 'X'; Rotulo = 'Voltar ao menu anterior'; Cor = 'Red' }
+    )
 }
 
 function Show-DiagnosticsMenu {
-    do {
-        Clear-Host
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " MENU: DIAGNÓSTICOS" -ForegroundColor Cyan
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " A) Executar Todos os Diagnósticos Avançados"
-        Write-Host " B) Mostrar Informações do Sistema"
-        Write-Host " C) Mostrar Uso de Disco"
-        Write-Host " D) Testar Memória"
-        Write-Host " Z) Rotina Completa (Executa todas as opções relacionadas)" -ForegroundColor Green
-        Write-Host " X) Voltar ao menu anterior" -ForegroundColor Red
-        Write-Host "=============================================" -ForegroundColor Cyan
+    Show-MenuSupremo -Titulo 'MENU: DIAGNÓSTICOS' -Itens @(
+        @{ Tecla = 'A'; Rotulo = 'Executar Todos os Diagnósticos Avançados'; Acao = { Invoke-All-DiagnosticsAdvanced } }
+        @{ Tecla = 'B'; Rotulo = 'Mostrar Informações do Sistema'; Acao = { Show-SystemInfo } }
+        @{ Tecla = 'C'; Rotulo = 'Mostrar Uso de Disco'; Acao = { Show-DiskUsage } }
+        @{ Tecla = 'D'; Rotulo = 'Testar Memória'; Acao = { Test-Memory } }
+        @{ Tecla = 'Z'; Rotulo = 'Rotina Completa (Executa todas as opções relacionadas)'; Cor = 'Green'; Acao = { Invoke-Diagnose } }
+        @{ Tecla = 'X'; Rotulo = 'Voltar ao menu anterior'; Cor = 'Red' }
+    )
+}
 
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Invoke-All-DiagnosticsAdvanced; Show-SuccessMessage }
-            'B' { Show-SystemInfo; Show-SuccessMessage }
-            'C' { Show-DiskUsage; Show-SuccessMessage }
-            'D' { Test-Memory; Show-SuccessMessage }
-            'Z' { Invoke-Diagnose; Show-SuccessMessage } # Chama o orquestrador de Diagnósticos
-            'X' { return }
-            default {
-                Write-Host 'Opção inválida. Pressione qualquer tecla para continuar...' -ForegroundColor Yellow
-                $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
+function Initialize-AcessoRemoto {
+    <#
+    .SYNOPSIS
+        Prepara este notebook para acesso remoto (equivalente ao PWS.cmd da pasta Tecnologia) e,
+        opcionalmente, inclui máquinas/faixas no TrustedHosts.
+    .DESCRIPTION
+        Em ordem: (1) política de execução do usuário = RemoteSigned (nunca Unrestricted);
+        (2) redes conectadas como Privadas (em rede Pública o WinRM recusa conexões);
+        (3) liga o WinRM e abre o firewall (Enable-PSRemoting, também no Windows PowerShell 5.1);
+        (4) PowerShell 7 (Update-PowerShell, idempotente); (5) TrustedHosts, só se pedido.
+        NÃO cria conta nem senha de administrador (isso fica no "Remoto 1" da pasta Tecnologia).
+        Repositório público: nenhuma faixa de IP é embutida; informe em -TrustedHosts ou use
+        -FaixaLocal, ou digite quando o console perguntar.
+    .PARAMETER TrustedHosts
+        Hosts, IPs ou faixas separados por vírgula (ex.: 'NOTE-01,192.168.1.*'). Vazio = não mexe,
+        a menos que -FaixaLocal seja usado ou o console interativo pergunte. '*' sozinho é recusado.
+    .PARAMETER FaixaLocal
+        Inclui a faixa /24 da rede atual deste notebook (calculada pelo IP do adaptador com gateway).
+    .PARAMETER SemPowerShell7
+        Pula a instalação/atualização do PowerShell 7.
+    #>
+    [CmdletBinding(SupportsShouldProcess=$true)]
+    param(
+        [string]$TrustedHosts = '',
+        [switch]$FaixaLocal,
+        [switch]$SemPowerShell7
+    )
+
+    if (-not (Test-IsAdmin)) {
+        Write-Log "Preparar acesso remoto exige Administrador. Abra o script como administrador e repita." -Type Error
+        return
+    }
+    # Simulação: -WhatIf do script/GUI não define $WhatIfPreference; Test-ModoSimulacao cobre os três caminhos.
+    $simular = Test-ModoSimulacao
+    $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $pwsh7 = Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'
+    $falhas = 0
+    Write-Log "Iniciando a preparação do acesso remoto..." -Type Info
+
+    # 1. Política de execução do usuário (RemoteSigned; Unrestricted permanente é proibido).
+    #    O escopo CurrentUser é separado entre o Windows PowerShell 5.1 (registro) e o 7 (json): grava nos dois.
+    if ($simular) {
+        Write-Log "Simulação: definiria a política de execução do usuário como RemoteSigned (5.1 e 7)." -Type Info
+    } elseif ($PSCmdlet.ShouldProcess("Política de execução (CurrentUser)", "definir RemoteSigned")) {
+        try {
+            Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned -Force -ErrorAction Stop
+            foreach ($outro in @($ps51, $pwsh7)) {
+                if ((Test-Path -LiteralPath $outro) -and ($outro -ne (Get-Process -Id $PID).Path)) {
+                    & $outro -NoProfile -Command "Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned -Force" 2>$null
+                }
+            }
+            Write-Log "Política de execução do usuário: RemoteSigned." -Type Success
+        } catch {
+            # Com -ExecutionPolicy Bypass na janela, o Windows grava a política mas avisa de escopo mais específico.
+            if ($_.FullyQualifiedErrorId -match 'ExecutionPolicyOverride' -or $_.Exception.Message -match '(sobrescrit|substitu|overrid)') {
+                Write-Log "Política RemoteSigned gravada (o aviso de escopo mais específico é esperado)." -Type Info
+            } else {
+                Write-Log "Não consegui gravar a política de execução: $($_.Exception.Message)" -Type Warning
             }
         }
-    } while ($true)
+    }
+
+    # 2. Redes conectadas como Privadas
+    if ($simular) {
+        Write-Log "Simulação: colocaria as redes Públicas como Privadas." -Type Info
+    } elseif ($PSCmdlet.ShouldProcess("Redes conectadas", "marcar como Privadas")) {
+        try {
+            $publicas = @(Get-NetConnectionProfile -ErrorAction Stop | Where-Object { $_.NetworkCategory -eq 'Public' })
+            foreach ($p in $publicas) {
+                Set-NetConnectionProfile -InterfaceIndex $p.InterfaceIndex -NetworkCategory Private -ErrorAction Stop
+                Write-Log "Rede '$($p.Name)' colocada como Privada." -Type Info
+            }
+            if ($publicas.Count -eq 0) { Write-Log "Nenhuma rede Pública conectada." -Type Info }
+        } catch {
+            Write-Log "Não consegui ajustar o perfil das redes: $($_.Exception.Message)" -Type Warning
+        }
+    }
+
+    # 3. WinRM + firewall (endpoint do Windows PowerShell 5.1 e, se for o caso, do PowerShell 7)
+    $remotoCmd = 'Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null'
+    if ($simular) {
+        Write-Log "Simulação: ligaria o WinRM, liberaria o firewall e registraria os endpoints (5.1 e 7)." -Type Info
+    } elseif ($PSCmdlet.ShouldProcess("WinRM", "ligar e abrir o firewall (Enable-PSRemoting)")) {
+        try {
+            Set-Service -Name WinRM -StartupType Automatic -ErrorAction SilentlyContinue
+            Start-Service -Name WinRM -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $ps51) {
+                & $ps51 -NoProfile -Command $remotoCmd
+                if ($LASTEXITCODE -ne 0) { throw "Enable-PSRemoting no Windows PowerShell 5.1 terminou com código $LASTEXITCODE." }
+            }
+            Write-Log "Acesso remoto (WinRM) ligado e firewall liberado (endpoint do 5.1)." -Type Success
+        } catch {
+            $falhas++
+            Write-Log "Falha ao ligar o acesso remoto: $($_.Exception.Message)" -Type Error
+        }
+    }
+
+    # 4. PowerShell 7 (instala/atualiza e registra o endpoint dele, que só existe depois da instalação)
+    if (-not $SemPowerShell7) {
+        Update-PowerShell -WhatIf:$simular
+        # O winget devolve -1978335189 quando já está atualizado; zera para a GUI não marcar erro.
+        if ($LASTEXITCODE -eq -1978335189) { $global:LASTEXITCODE = 0 }
+        if (-not $simular -and (Test-Path -LiteralPath $pwsh7)) {
+            try {
+                & $pwsh7 -NoProfile -Command $remotoCmd
+                if ($LASTEXITCODE -ne 0) { throw "Enable-PSRemoting no PowerShell 7 terminou com código $LASTEXITCODE." }
+                Write-Log "Endpoint do PowerShell 7 registrado para acesso remoto." -Type Success
+            } catch {
+                $falhas++
+                Write-Log "Falha ao registrar o endpoint do PowerShell 7: $($_.Exception.Message)" -Type Error
+            }
+        }
+    }
+
+    # 5. TrustedHosts (opcional)
+    $alvos = New-Object System.Collections.Generic.List[string]
+    foreach ($t in ($TrustedHosts -split '[,;\s]+')) { if ($t) { $alvos.Add($t) } }
+    if ($FaixaLocal -or ($alvos.Count -eq 0 -and -not $PSBoundParameters.ContainsKey('TrustedHosts') -and (Test-ConsoleInterativoSupremo))) {
+        if (-not $FaixaLocal) {
+            $resp = Read-Host "TrustedHosts: digite hosts/IPs/faixas separados por vírgula (ex.: NOTE-01,192.168.1.*), L = faixa da rede atual, vazio = pular"
+            # "L" vale sozinho ou dentro da lista (ex.: "L, NOTE-01"); os demais itens seguem para validação
+            foreach ($t in ($resp -split '[,;\s]+')) {
+                if ($t -match '^[Ll]$') { $FaixaLocal = $true } elseif ($t) { $alvos.Add($t) }
+            }
+        }
+    }
+    if ($FaixaLocal) {
+        try {
+            $cfg = Get-NetIPConfiguration -ErrorAction Stop | Where-Object { $_.IPv4DefaultGateway -and $_.IPv4Address } | Select-Object -First 1
+            $ip = [string]@($cfg.IPv4Address.IPAddress)[0]
+            if ($ip -match '^(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$') { $alvos.Add("$($Matches[1]).*"); Write-Log "Faixa da rede atual: $($Matches[1]).*" -Type Info }
+            else { Write-Log "Não consegui descobrir a faixa da rede atual." -Type Warning }
+        } catch { Write-Log "Não consegui descobrir a faixa da rede atual: $($_.Exception.Message)" -Type Warning }
+    }
+
+    if ($alvos.Count -eq 0) {
+        Write-Log "TrustedHosts não alterado (nada informado)." -Type Info
+    } else {
+        $validos = New-Object 'System.Collections.Generic.List[string]'
+        $vistos = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        foreach ($a in $alvos) {
+            if (($a -replace '[*.:]', '') -eq '') { Write-Log "Recusado: '$a' autorizaria qualquer máquina. Informe hosts ou faixas com parte fixa (ex.: 192.168.1.*)." -Type Error }
+            elseif ($a -notmatch '^[A-Za-z0-9_.*:-]+$') { Write-Log "Entrada ignorada (caracteres inválidos): $a" -Type Warning }
+            elseif ($vistos.Add($a)) { $validos.Add($a) }
+        }
+        if ($validos.Count -gt 0 -and $simular) {
+            Write-Log "Simulação: incluiria no TrustedHosts: $($validos -join ', ')." -Type Info
+        } elseif ($validos.Count -gt 0 -and $PSCmdlet.ShouldProcess("TrustedHosts", "incluir: $($validos -join ', ')")) {
+            try {
+                Start-Service -Name WinRM -ErrorAction SilentlyContinue
+                $atual = @(([string](Get-Item -Path WSMan:\localhost\Client\TrustedHosts -ErrorAction Stop).Value) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+                if ($atual -contains '*') { Write-Log "Atenção: o TrustedHosts deste notebook já contém '*' (qualquer máquina)." -Type Warning }
+                $novos = @($validos | Where-Object { $atual -notcontains $_ })
+                if ($novos.Count -gt 0) {
+                    # -Concatenate preserva o que já estava autorizado
+                    Set-Item -Path WSMan:\localhost\Client\TrustedHosts -Value ($novos -join ',') -Concatenate -Force -ErrorAction Stop
+                    Write-Log "TrustedHosts: incluído(s) $($novos -join ', ')." -Type Success
+                } else {
+                    Write-Log "TrustedHosts: já estavam autorizados ($($validos -join ', '))." -Type Info
+                }
+                Write-Log ("TrustedHosts agora: " + [string](Get-Item -Path WSMan:\localhost\Client\TrustedHosts).Value) -Type Info
+            } catch {
+                $falhas++
+                Write-Log "Falha ao ajustar o TrustedHosts: $($_.Exception.Message)" -Type Error
+            }
+        }
+    }
+    if ($simular) { Write-Log "Simulação do acesso remoto concluída (nada foi alterado)." -Type Info }
+    elseif ($falhas -gt 0) { Write-Log "Preparação do acesso remoto terminou com $falhas falha(s); veja os erros acima." -Type Warning }
+    else { Write-Log "Preparação do acesso remoto concluída." -Type Success }
 }
 
 function Show-NetworkMenu {
-    do {
-        Clear-Host
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " MENU: REDE E OUTROS" -ForegroundColor Cyan
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " A) Adicionar Rede Wi-Fi"
-        Write-Host " B) Configurar DNS Google/Cloudflare"
-        Write-Host " C) Desativar IPv6"
-        Write-Host " D) Executar Todos os Ajustes de Rede Avançados"
-        Write-Host " E) Instalar Impressoras de Rede"
-        Write-Host " F) Limpar Cache ARP"
-        Write-Host " G) Limpar Cache DNS"
-        Write-Host " H) Limpar Spooler de Impressão"
-        Write-Host " I) Mostrar Informações de Rede"
-        Write-Host " J) Testar Velocidade da Internet"
-        Write-Host " K) Resetar Google Drive Desktop (destrutivo)" -ForegroundColor Yellow
-        Write-Host " Z) Rotina Completa (Executa todas as opções relacionadas)" -ForegroundColor Green
-        Write-Host " X) Voltar ao menu anterior" -ForegroundColor Red
-        Write-Host "=============================================" -ForegroundColor Cyan
-
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Add-WiFiNetwork; Show-SuccessMessage }
-            'B' { Set-DnsGoogleCloudflare; Show-SuccessMessage }
-            'C' { Disable-IPv6; Show-SuccessMessage }
-            'D' { Invoke-All-NetworkAdvanced; Show-SuccessMessage }
-            'E' { Install-NetworkPrinters; Show-SuccessMessage }
-            'F' { Clear-ARP; Show-SuccessMessage }
-            'G' { Clear-DNS; Show-SuccessMessage }
-            'H' { Clear-PrintSpooler; Show-SuccessMessage }
-            'I' { Show-NetworkInfo; Show-SuccessMessage }
-            'J' { Test-InternetSpeed; Show-SuccessMessage }
-            'K' { Reset-GoogleDriveDesktop; Show-SuccessMessage }
-            'Z' { Invoke-NetworkUtilities; Show-SuccessMessage } # Chama o orquestrador de Redes
-            'X' { return }
-            default {
-                Write-Host 'Opção inválida. Pressione qualquer tecla para continuar...' -ForegroundColor Yellow
-                $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
-            }
-        }
-    } while ($true)
+    Show-MenuSupremo -Titulo 'MENU: REDE E OUTROS' -Itens @(
+        @{ Tecla = 'A'; Rotulo = 'Adicionar Rede Wi-Fi'; Acao = { Add-WiFiNetwork } }
+        @{ Tecla = 'B'; Rotulo = 'Configurar DNS Google/Cloudflare'; Acao = { Set-DnsGoogleCloudflare } }
+        @{ Tecla = 'C'; Rotulo = 'Desativar IPv6'; Acao = { Disable-IPv6 } }
+        @{ Tecla = 'D'; Rotulo = 'Executar Todos os Ajustes de Rede Avançados'; Acao = { Invoke-All-NetworkAdvanced } }
+        @{ Tecla = 'E'; Rotulo = 'Instalar Impressoras de Rede'; Acao = { Install-NetworkPrinters } }
+        @{ Tecla = 'F'; Rotulo = 'Limpar Cache ARP'; Acao = { Clear-ARP } }
+        @{ Tecla = 'G'; Rotulo = 'Limpar Cache DNS'; Acao = { Clear-DNS } }
+        @{ Tecla = 'H'; Rotulo = 'Limpar Spooler de Impressão'; Acao = { Clear-PrintSpooler } }
+        @{ Tecla = 'I'; Rotulo = 'Mostrar Informações de Rede'; Acao = { Show-NetworkInfo } }
+        @{ Tecla = 'J'; Rotulo = 'Testar Velocidade da Internet'; Acao = { Test-InternetSpeed } }
+        @{ Tecla = 'K'; Rotulo = 'Resetar Google Drive Desktop (destrutivo)'; Cor = 'Yellow'; Acao = { Reset-GoogleDriveDesktop } }
+        @{ Tecla = 'L'; Rotulo = 'Preparar Acesso Remoto e TrustedHosts'; Acao = { Initialize-AcessoRemoto } }
+        @{ Tecla = 'Z'; Rotulo = 'Rotina Completa (Executa todas as opções relacionadas)'; Cor = 'Green'; Acao = { Invoke-NetworkUtilities } }
+        @{ Tecla = 'X'; Rotulo = 'Voltar ao menu anterior'; Cor = 'Red' }
+    )
 }
 
 function Show-ExternalScriptsMenu {
-    do {
-        Clear-Host
-		Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host "`n[SCRIPTS EXTERNOS]" -ForegroundColor Cyan
-		Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " A) Atualizar Script Supremo pela URL"
-        Write-Host " B) Executar Chris Titus Toolbox"
-        Write-Host " C) Rodar Ativador get.activated.win"
-        Write-Host " X) Voltar" -ForegroundColor Red
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Update-ScriptFromCloud }
-            'B' { Invoke-ChrisTitusToolbox }
-            'C' { Invoke-WindowsActivator }
-            'X' { return }
-        }
-        Show-SuccessMessage
-    } while ($true)
+    Show-MenuSupremo -Titulo 'SCRIPTS EXTERNOS' -Estilo Colchete -Itens @(
+        @{ Tecla = 'A'; Rotulo = 'Atualizar Script Supremo pela URL'; Acao = { Update-ScriptFromCloud } }
+        @{ Tecla = 'B'; Rotulo = 'Executar Chris Titus Toolbox'; Acao = { Invoke-ChrisTitusToolbox } }
+        @{ Tecla = 'C'; Rotulo = 'Rodar Ativador get.activated.win'; Acao = { Invoke-WindowsActivator } }
+        @{ Tecla = 'X'; Rotulo = 'Voltar'; Cor = 'Red' }
+    )
 }
 
 function Show-RestoreMenu {
-    do {
-        Clear-Host
-		Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host "`n[RESTAURAR / BACKUP]" -ForegroundColor Cyan
-		Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " A) Backup do Registro"
-        Write-Host " B) Criar ponto de restauração"
-        Write-Host " C) Desfazer Reforço de Privacidade Agressivo"
-        Write-Host " D) Reabilitar notificações Action Center"
-        Write-Host " E) Reinstalar Apps essenciais"
-        Write-Host " F) Reinstalar OneDrive"
-        Write-Host " G) Restaurar configurações visuais"
-        Write-Host " H) Restaurar IPv6"
-        Write-Host " I) Restaurar macros Office"
-        Write-Host " J) Restaurar menu de contexto clássico"
-        Write-Host " K) Restaurar Registro (pasta)"
-        Write-Host " L) Restaurar Registro a partir de Backup (pasta)"
-        Write-Host " M) Restaurar TODOS os Padrões do Sistema (reverte tweaks)"
-        Write-Host " N) Restaurar UAC padrão"
-        Write-Host " Z) Desfazer Tudo (Rotina completa de Restauração)" -ForegroundColor Green
-        Write-Host " X) Voltar" -ForegroundColor Red
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Backup-Registry }
-            'B' { New-SystemRestorePoint }
-            'C' { Undo-PrivacyHardening }          # NOVO: função órfã, agora acessível
-            'D' { Grant-ActionCenter-Notifications }
-            'E' { Restore-BloatwareSafe }
-            'F' { Restore-OneDrive }
-            'G' { Restore-VisualPerformanceDefault }
-            'H' { Restore-DefaultIPv6 }
-            'I' { Restore-OfficeMacros }
-            'J' { Enable-ClassicContextMenu }
-            'K' { Restore-Registry }
-            'L' { Restore-Registry-FromBackup }   # NOVO: função órfã, agora acessível
-            'M' { Restore-SystemDefaults }         # NOVO: função órfã, agora acessível
-            'N' { Restore-DefaultUAC }
-            'Z' { Invoke-Undo }                    # Preserva o comportamento antigo do "G) Restaurações" do menu principal
-            'X' { return }
-        }
-        Show-SuccessMessage
-    } while ($true)
-}
-
-function Show-UtilitiesMenu {
-    do {
-        Clear-Host
-Write-Log "=============================================" -Type Info
-Write-Log "       MENU DE UTILITÁRIOS DO SISTEMA        " -Type Info
-Write-Log "=============================================" -Type Info
-        Write-Log "Exibindo menu de Utilitários do Sistema..." Blue
-
-Write-Log " A. Executar Todas as Tarefas de Otimização (Sequência)" -Type Success
-Write-Log " B. Gerenciar Bloatware"
-Write-Log " C. Limpeza e Otimização de Disco"
-Write-Log " D. Aplicar Otimizações de Desempenho e Privacidade"
-Write-Log " E. Desativar Cortana e Pesquisa Online"
-Write-Log "`n X. Voltar ao Menu Principal"
-Write-Log "=============================================" -Type Info
-
-        $key = Read-MenuKey
-        Write-Log "Opção escolhida no menu de Utilitários: $key" Blue
-
-        switch ($key) {
-            'A' {
-Write-Log "Executando: Todas as Tarefas de Otimização..." -Type Warning
-                Invoke-BloatwareReview
-
-                Remove-OneDrive-AndRestoreFolders
-                Invoke-Cleanup
-                
-                Grant-PrivacyTweaks
-                Grant-ControlPanelTweaks
-                Grant-ExtraTweaks
-                Disable-Cortana-AndSearch
-                Show-PersonalizationTweaksMenu # NOVO: CHAMA O MENU DE PERSONALIZAÇÃO COMPLETO
-Write-Log "Todas as Tarefas de Otimização Concluídas!" -Type Success
-                [Console]::ReadKey($true) | Out-Null
-            }
-            'B' {
-                do {
-                    Clear-Host
-Write-Log "=============================================" -Type Info
-Write-Log "       SUBMENU DE GERENCIAMENTO DE BLOATWARE        " -Type Info
-Write-Log "=============================================" -Type Info
-                    Write-Log "Exibindo submenu de Bloatware..." Blue
-
-Write-Log " A. Remover Bloatware (Todos em sequência)"
-Write-Log " B. Remover Aplicativos Pré-instalados (Bloatware)"
-Write-Log " C. Remover OneDrive e Restaurar Pastas"
-Write-Log "`n X. Voltar ao Menu Anterior"
-Write-Log "=============================================" -Type Info
-
-                    $subChoice = Read-MenuKey
-                    Write-Log "Opção escolhida no submenu de Bloatware: $subChoice" Blue
-
-                    switch ($subChoice) {
-                        'A' {
-Write-Log "Executando: Remover Bloatware (Todos em sequência)..." -Type Warning
-                            Invoke-BloatwareReview
-
-                            Remove-OneDrive-AndRestoreFolders
-Write-Log "Remoção de Bloatware Concluída!" -Type Success
-                            [Console]::ReadKey($true) | Out-Null
-                        }
-                        'B' { Invoke-BloatwareReview
-; Show-SuccessMessage }
-                        'C' { Remove-OneDrive-AndRestoreFolders; Show-SuccessMessage }
-                        'x' { return }
-                        'X' { return }
-                        default {
-Write-Log "`nOpção inválida! Pressione qualquer tecla para continuar." -Type Error
-                            [Console]::ReadKey($true) | Out-Null
-                        }
-                    }
-                } while ($true)
-            }
-            'C' {
-                do {
-                    Clear-Host
-Write-Log "=============================================" -Type Info
-Write-Log "      SUBMENU DE LIMPEZA E OTIMIZAÇÃO DE DISCO      " -Type Info
-Write-Log "=============================================" -Type Info
-                    Write-Log "Exibindo submenu de Limpeza e Otimização..." Blue
-
-Write-Log " A. Executar Todas as Tarefas de Limpeza e Otimização"
-Write-Log " B. Limpeza de Arquivos Temporários"
-Write-Log " C. Desfragmentar/Otimizar Drives"
-Write-Log "`n X. Voltar ao Menu Anterior"
-Write-Log "=============================================" -Type Info
-
-                    $subChoice = Read-MenuKey
-                    Write-Log "Opção escolhida no submenu de Limpeza: $subChoice" Blue
-
-                    switch ($subChoice) {
-                        'A' {
-Write-Log "Executando: Todas as Tarefas de Limpeza e Otimização..." -Type Warning
-                            Invoke-Cleanup
-                            
-Write-Log "Limpeza e Otimização Concluídas!" -Type Success
-                            [Console]::ReadKey($true) | Out-Null
-                        }
-                        'B' { Invoke-Cleanup; Show-SuccessMessage }
-                        'C' { ; Show-SuccessMessage }
-                        'x' { return }
-                        'X' { return }
-                        default {
-Write-Log "`nOpção inválida! Pressione qualquer tecla para continuar." -Type Error
-                            [Console]::ReadKey($true) | Out-Null
-                        }
-                    }
-                } while ($true)
-            }
-            'D' { # Otimizações de Desempenho e Privacidade
-                do {
-                    Clear-Host
-Write-Log "=============================================" -Type Info
-Write-Log "    SUBMENU DE OTIMIZAÇÕES DE DESEMPENHO E PRIVACIDADE    " -Type Info
-Write-Log "=============================================" -Type Info
-                    Write-Log "Exibindo submenu de Otimizações de Desempenho e Privacidade..." Blue
-
-Write-Log " A. Aplicar Todas as Otimizações de Desempenho e Privacidade"
-Write-Log " B. Aplicar Tweaks de Privacidade"
-Write-Log " C. Ajustar Painel de Controle e Explorer"
-Write-Log " D. Aplicar Tweaks Extras"
-Write-Log " E. Outros Ajustes e Personalização" -Type Success
-Write-Log "`n X. Voltar ao Menu Anterior"
-Write-Log "=============================================" -Type Info
-
-                    $subChoice = Read-MenuKey
-                    Write-Log "Opção escolhida no submenu de Desempenho e Privacidade: $subChoice" Blue
-
-                    switch ($subChoice) {
-                        'A' {
-Write-Log "Executando: Todas as Otimizações de Desempenho e Privacidade..." -Type Warning
-                            Grant-PrivacyTweaks
-                            Grant-ControlPanelTweaks
-                            Grant-ExtraTweaks
-                            Show-PersonalizationTweaksMenu # NOVO: CHAMA O MENU DE PERSONALIZAÇÃO COMPLETO
-Write-Log "Otimizações de Desempenho e Privacidade Concluídas!" -Type Success
-                            [Console]::ReadKey($true) | Out-Null
-                        }
-                        'B' { Grant-PrivacyTweaks; Show-SuccessMessage }
-                        'C' { Grant-ControlPanelTweaks; Show-SuccessMessage }
-                        'D' { Grant-ExtraTweaks; Show-SuccessMessage }
-                        'E' { Show-PersonalizationTweaksMenu }
-                        'x' { return }
-                        'X' { return }
-                        default {
-Write-Log "`nOpção inválida! Pressione qualquer tecla para continuar." -Type Error
-                            [Console]::ReadKey($true) | Out-Null
-                        }
-                    }
-                } while ($true)
-            }
-            'E' { Disable-Cortana-AndSearch; Show-SuccessMessage }
-            'x' { return }
-            'X' { return }
-            default {
-Write-Log "`nOpção inválida! Pressione qualquer tecla para continuar." -Type Error
-                [Console]::ReadKey($true) | Out-Null
-            }
-        }
-    } while ($true)
+    Show-MenuSupremo -Titulo 'RESTAURAR / BACKUP' -Estilo Colchete -Itens @(
+        @{ Tecla = 'A'; Rotulo = 'Backup do Registro'; Acao = { Backup-Registry } }
+        @{ Tecla = 'B'; Rotulo = 'Criar ponto de restauração'; Acao = { New-SystemRestorePoint } }
+        @{ Tecla = 'C'; Rotulo = 'Desfazer Reforço de Privacidade Agressivo'; Acao = { Undo-PrivacyHardening } }
+        @{ Tecla = 'D'; Rotulo = 'Reabilitar notificações Action Center'; Acao = { Grant-ActionCenter-Notifications } }
+        @{ Tecla = 'E'; Rotulo = 'Reinstalar Apps essenciais'; Acao = { Restore-BloatwareSafe } }
+        @{ Tecla = 'F'; Rotulo = 'Reinstalar OneDrive'; Acao = { Restore-OneDrive } }
+        @{ Tecla = 'G'; Rotulo = 'Restaurar configurações visuais'; Acao = { Restore-VisualPerformanceDefault } }
+        @{ Tecla = 'H'; Rotulo = 'Restaurar IPv6'; Acao = { Restore-DefaultIPv6 } }
+        @{ Tecla = 'I'; Rotulo = 'Restaurar macros Office'; Acao = { Restore-OfficeMacros } }
+        @{ Tecla = 'J'; Rotulo = 'Restaurar menu de contexto clássico'; Acao = { Enable-ClassicContextMenu } }
+        @{ Tecla = 'K'; Rotulo = 'Restaurar Registro (pasta)'; Acao = { Restore-Registry } }
+        @{ Tecla = 'L'; Rotulo = 'Restaurar Registro a partir de Backup (pasta)'; Acao = { Restore-Registry-FromBackup } }
+        @{ Tecla = 'M'; Rotulo = 'Restaurar TODOS os Padrões do Sistema (reverte tweaks)'; Acao = { Restore-SystemDefaults } }
+        @{ Tecla = 'N'; Rotulo = 'Restaurar UAC padrão'; Acao = { Restore-DefaultUAC } }
+        @{ Tecla = 'Z'; Rotulo = 'Desfazer Tudo (Rotina completa de Restauração)'; Cor = 'Green'; Acao = { Invoke-Undo } }
+        @{ Tecla = 'X'; Rotulo = 'Voltar'; Cor = 'Red' }
+    )
 }
 
 function Show-CleanupMenu {
-    do {
-        Clear-Host
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " MENU: LIMPEZA E OTIMIZAÇÃO" -ForegroundColor Cyan
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " A) Agendar ChkDsk no Reboot"
-        Write-Host " B) Backup do Registro"
-        Write-Host " C) Desativar Cortana e Pesquisa"
-        Write-Host " D) Desativar SMBv1"
-        Write-Host " E) Iniciar Verificação DISM"
-        Write-Host " F) Iniciar Verificação SFC"
-        Write-Host " G) Limpar Arquivos e Pastas Vazias (Temp)"
-        Write-Host " H) Limpar Arquivos Temporários"
-        Write-Host " I) Limpar Cache do Windows Update"
-        Write-Host " J) Limpar Prefetch"
-        Write-Host " K) Limpar WinSxS (Limpeza de Componentes)"
-        Write-Host " L) Limpeza Profunda do Sistema"
-        Write-Host " M) Remover Arquivos Duplicados (move p/ revisão por padrão, com backup)"
-        Write-Host " N) Remover Pasta Windows.old"
-        Write-Host " Z) Rotina Completa (Executa todas as opções relacionadas)" -ForegroundColor Green
-        Write-Host " X) Voltar ao menu anterior" -ForegroundColor Red
-        Write-Host "=============================================" -ForegroundColor Cyan
-
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { New-ChkDsk; Show-SuccessMessage }
-            'B' { Backup-Registry; Show-SuccessMessage }
-            'C' { Disable-Cortana-AndSearch; Show-SuccessMessage }
-            'D' { Disable-SMBv1; Show-SuccessMessage }
-            'E' { Invoke-DISM-Scan; Show-SuccessMessage }
-            'F' { Invoke-SFC-Scan; Show-SuccessMessage }
-            'G' { Clear-EmptyFilesAndFolders; Show-SuccessMessage }   # NOVO: deleta arquivos 0 byte e pastas vazias (só em %TEMP%/Windows\Temp)
-            'H' { Clear-TemporaryFiles; Show-SuccessMessage }
-            'I' { Clear-WUCache; Show-SuccessMessage }
-            'J' { Clear-Prefetch; Show-SuccessMessage }
-            'K' { Clear-WinSxS; Show-SuccessMessage }
-            'L' { Clear-DeepSystemCleanup; Show-SuccessMessage }
-            'M' { Remove-DuplicateFiles; Show-SuccessMessage }        # NOVO: fora da Rotina Completa (Z) de propósito — requer revisão humana
-            'N' { Remove-WindowsOld; Show-SuccessMessage }            # NOVO: função órfã, agora acessível
-            'Z' { Invoke-Cleanup; Show-SuccessMessage } # Chama o orquestrador de Limpeza
-            'X' { return }
-            default {
-                Write-Host 'Opção inválida. Pressione qualquer tecla para continuar...' -ForegroundColor Yellow
-                $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
-            }
-        }
-    } while ($true)
+    Show-MenuSupremo -Titulo 'MENU: LIMPEZA E OTIMIZAÇÃO' -Itens @(
+        @{ Tecla = 'A'; Rotulo = 'Agendar ChkDsk no Reboot'; Acao = { New-ChkDsk } }
+        @{ Tecla = 'B'; Rotulo = 'Backup do Registro'; Acao = { Backup-Registry } }
+        @{ Tecla = 'C'; Rotulo = 'Desativar Cortana e Pesquisa'; Acao = { Disable-Cortana-AndSearch } }
+        @{ Tecla = 'D'; Rotulo = 'Desativar SMBv1'; Acao = { Disable-SMBv1 } }
+        @{ Tecla = 'E'; Rotulo = 'Iniciar Verificação DISM'; Acao = { Invoke-DISM-Scan } }
+        @{ Tecla = 'F'; Rotulo = 'Iniciar Verificação SFC'; Acao = { Invoke-SFC-Scan } }
+        # Deleta arquivos de 0 byte e pastas vazias (só em %TEMP%/Windows\Temp).
+        @{ Tecla = 'G'; Rotulo = 'Limpar Arquivos e Pastas Vazias (Temp)'; Acao = { Clear-EmptyFilesAndFolders } }
+        @{ Tecla = 'H'; Rotulo = 'Limpar Arquivos Temporários'; Acao = { Clear-TemporaryFiles } }
+        @{ Tecla = 'I'; Rotulo = 'Limpar Cache do Windows Update'; Acao = { Clear-WUCache } }
+        @{ Tecla = 'J'; Rotulo = 'Limpar Prefetch'; Acao = { Clear-Prefetch } }
+        @{ Tecla = 'K'; Rotulo = 'Limpar WinSxS (Limpeza de Componentes)'; Acao = { Clear-WinSxS } }
+        @{ Tecla = 'L'; Rotulo = 'Limpeza Profunda do Sistema'; Acao = { Clear-DeepSystemCleanup } }
+        # Fora da Rotina Completa (Z) de propósito: requer revisão humana.
+        @{ Tecla = 'M'; Rotulo = 'Remover Arquivos Duplicados (move p/ revisão por padrão, com backup)'; Acao = { Remove-DuplicateFiles } }
+        @{ Tecla = 'N'; Rotulo = 'Remover Pasta Windows.old'; Acao = { Remove-WindowsOld } }
+        @{ Tecla = 'Z'; Rotulo = 'Rotina Completa (Executa todas as opções relacionadas)'; Cor = 'Green'; Acao = { Invoke-Cleanup } }
+        @{ Tecla = 'X'; Rotulo = 'Voltar ao menu anterior'; Cor = 'Red' }
+    )
 }
 
 function Show-BloatwareMenu {
-    do {
-        Clear-Host
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " MENU: PRIVACIDADE E SEGURANÇA" -ForegroundColor Cyan
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " A) Aplicar Endurecimento de Privacidade Agressivo"
-        Write-Host " B) Aplicar Prevenção de Bloatware e Privacidade"
-        Write-Host " C) Desativar Serviços Desnecessários"
-        Write-Host " E) Desativar Windows Recall"
-        Write-Host " F) Forçar Remoção Completa do OneDrive"
-        Write-Host " H) Reforçar Segurança de Macros do Office"
-        Write-Host " I) Remover Aplicativos Pré-instalados (varredura com seleção)"
-        Write-Host " Z) Rotina Completa (Executa todas as opções relacionadas)" -ForegroundColor Green
-        Write-Host " X) Voltar ao menu anterior" -ForegroundColor Red
-        Write-Host "=============================================" -ForegroundColor Cyan
-
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Enable-PrivacyHardening; Show-SuccessMessage }   # NOVO: função órfã, agora acessível
-            'B' { Grant-PrivacyAndBloatwarePrevention; Show-SuccessMessage }
-            'C' { Disable-UnnecessaryServices; Show-SuccessMessage }
-            'E' { Disable-WindowsRecall; Show-SuccessMessage }
-            'F' { Remove-OneDrive-AndRestoreFolders; Show-SuccessMessage }
-            'H' { Grant-HardenOfficeMacros; Show-SuccessMessage }  # NOVO: função órfã, agora acessível
-            'I' { Invoke-BloatwareReview; Show-SuccessMessage } # Varredura com seleção: cobre apps pré-instalados, Copilot, etc.
-            'Z' { Invoke-Bloatware; Show-SuccessMessage } # Chama o orquestrador de Bloatware
-            'X' { return }
-            default {
-                Write-Host 'Opção inválida. Pressione qualquer tecla para continuar...' -ForegroundColor Yellow
-                $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
-            }
-        }
-    } while ($true)
+    Show-MenuSupremo -Titulo 'MENU: PRIVACIDADE E SEGURANÇA' -Itens @(
+        @{ Tecla = 'A'; Rotulo = 'Aplicar Endurecimento de Privacidade Agressivo'; Acao = { Enable-PrivacyHardening } }
+        @{ Tecla = 'B'; Rotulo = 'Aplicar Prevenção de Bloatware e Privacidade'; Acao = { Grant-PrivacyAndBloatwarePrevention } }
+        @{ Tecla = 'C'; Rotulo = 'Desativar Serviços Desnecessários'; Acao = { Disable-UnnecessaryServices } }
+        @{ Tecla = 'E'; Rotulo = 'Desativar Windows Recall'; Acao = { Disable-WindowsRecall } }
+        @{ Tecla = 'F'; Rotulo = 'Forçar Remoção Completa do OneDrive'; Acao = { Remove-OneDrive-AndRestoreFolders } }
+        @{ Tecla = 'H'; Rotulo = 'Reforçar Segurança de Macros do Office'; Acao = { Grant-HardenOfficeMacros } }
+        # Varredura com seleção: cobre apps pré-instalados, Copilot, etc.
+        @{ Tecla = 'I'; Rotulo = 'Remover Aplicativos Pré-instalados (varredura com seleção)'; Acao = { Invoke-BloatwareReview } }
+        @{ Tecla = 'Z'; Rotulo = 'Rotina Completa (Executa todas as opções relacionadas)'; Cor = 'Green'; Acao = { Invoke-Bloatware } }
+        @{ Tecla = 'X'; Rotulo = 'Voltar ao menu anterior'; Cor = 'Red' }
+    )
 }
 
 function Show-SystemPerformanceMenu {
-    do {
-        Clear-Host
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " MENU: SISTEMA E DESEMPENHO" -ForegroundColor Cyan
-        Write-Host "=============================================" -ForegroundColor Cyan
-        Write-Host " A) Ajustar Efeitos Visuais para Desempenho"
-        Write-Host " B) Criar Ponto de Restauração do Sistema"
-        Write-Host " C) Definir Plano de Energia Otimizado"
-        Write-Host " D) Otimizar Desempenho do Explorer"
-        Write-Host " E) Realizar Otimizações Gerais do Sistema"
-        Write-Host " Z) Rotina Completa (Executa todas as opções relacionadas)" -ForegroundColor Green
-        Write-Host " X) Voltar ao menu anterior" -ForegroundColor Red
-        Write-Host "=============================================" -ForegroundColor Cyan
-
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Set-VisualPerformance; Show-SuccessMessage }
-            'B' { New-SystemRestorePoint; Show-SuccessMessage }
-            'C' { Set-OptimizedPowerPlan; Show-SuccessMessage }
-            'D' { Optimize-ExplorerPerformance; Show-SuccessMessage }
-            'E' { Grant-SystemOptimizations; Show-SuccessMessage }
-            'Z' { Invoke-Tweaks; Show-SuccessMessage } # Chama o orquestrador
-            'X' { return }
-            default {
-                Write-Host 'Opção inválida. Pressione qualquer tecla para continuar...' -ForegroundColor Yellow
-                $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
-            }
-        }
-    } while ($true)
-}
-
-function Show-WindowsFeaturesMenu {
-    do {
-        Clear-Host
-        Write-Host "`n[RECURSOS DO WINDOWS]" -ForegroundColor Cyan
-        Write-Host " A) Remover Copilot"
-        Write-Host " B) Desativar Recall"
-        Write-Host " C) Aplicar plano de energia otimizado"
-        Write-Host " X) Voltar"
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Invoke-BloatwareReview}
-            'B' { Disable-WindowsRecall }
-            'C' { Set-OptimizedPowerPlan }
-            'X' { return }
-        }
-        Show-SuccessMessage
-    } while ($true)
+    Show-MenuSupremo -Titulo 'MENU: SISTEMA E DESEMPENHO' -Itens @(
+        @{ Tecla = 'A'; Rotulo = 'Ajustar Efeitos Visuais para Desempenho'; Acao = { Set-VisualPerformance } }
+        @{ Tecla = 'B'; Rotulo = 'Criar Ponto de Restauração do Sistema'; Acao = { New-SystemRestorePoint } }
+        @{ Tecla = 'C'; Rotulo = 'Definir Plano de Energia Otimizado'; Acao = { Set-OptimizedPowerPlan } }
+        @{ Tecla = 'D'; Rotulo = 'Otimizar Desempenho do Explorer'; Acao = { Optimize-ExplorerPerformance } }
+        @{ Tecla = 'E'; Rotulo = 'Realizar Otimizações Gerais do Sistema'; Acao = { Grant-SystemOptimizations } }
+        @{ Tecla = 'Z'; Rotulo = 'Rotina Completa (Executa todas as opções relacionadas)'; Cor = 'Green'; Acao = { Invoke-Tweaks } }
+        @{ Tecla = 'X'; Rotulo = 'Voltar ao menu anterior'; Cor = 'Red' }
+    )
 }
 
 # === MENU PRINCIPAL ===
@@ -8516,37 +8090,35 @@ function Show-MainMenu {
         Write-Host " X) Sair" -ForegroundColor Red
         Write-Host "==============================================="
 
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
+        $key = Read-MenuKey
         switch ($key) {
             'A' { Show-AdvancedSettingsMenu }
-            'B' { Show-DiagnosticsMenu }  # NOVO: menu de Diagnósticos (antes órfão, inalcançável)
-            'C' { Show-AppsMenu } # Mapeado para o antigo "Aplicativos"
-            'D' { Show-Gui }              # NOVO: abre a interface grafica (WPF)
-            'E' { Show-CleanupMenu }      # NOVO: menu de Limpeza e Otimização (antes órfão, inalcançável)
-			'F' { Show-BloatwareMenu } # Mapeado para o antigo "Remoção de Bloatware"
-			'G' { Show-NetworkMenu } # Mapeado para o antigo "Rede e Impressoras"
-			'H' { Show-RestoreMenu } # Antes: Invoke-Undo. Agora abre o menu completo de Restauração; a rotina "Desfazer Tudo" (Invoke-Undo) virou a opção Z lá dentro.
+            'B' { Show-DiagnosticsMenu }
+            'C' { Show-AppsMenu }
+            'D' { Show-Gui }              # interface gráfica (WPF)
+            'E' { Show-CleanupMenu }
+			'F' { Show-BloatwareMenu }
+			'G' { Show-NetworkMenu }
+			'H' { Show-RestoreMenu } # "Desfazer Tudo" (Invoke-Undo) é a opção Z dentro do menu
 			'I' { Invoke-Colegio }
 			'J' { Show-ExternalScriptsMenu }
-			'K' { Show-SystemPerformanceMenu } # Mapeado para a função de desempenho
+			'K' { Show-SystemPerformanceMenu }
             'R' {
                 Write-Host 'Reiniciando o sistema...' -ForegroundColor Cyan
                 Restart-Computer -Force
-                # O script será encerrado aqui, pois o computador será reiniciado.
             }
             'S' {
                 Write-Host 'Desligando o sistema...' -ForegroundColor Cyan
                 Stop-Computer -Force
-                # O script será encerrado aqui, pois o computador será desligado.
             }
             'X' {
                 Write-Host "Saindo do script. Pressione qualquer tecla para fechar..." -ForegroundColor Magenta
-                [void][System.Console]::ReadKey($true) # Espera por qualquer tecla
-                return # Sai da função Show-MainMenu
+                [void][System.Console]::ReadKey($true)
+                return
             }
             default {
                 Write-Host 'Opção inválida. Pressione qualquer tecla para continuar...' -ForegroundColor Yellow
-                $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown") # Espera por qualquer tecla
+                $null = Read-MenuKey
             }
         }
     } while ($true)
@@ -8558,11 +8130,10 @@ function Start-ScriptSupremo {
     Write-Log "`n🛠️ Iniciando o Script Supremo de Manutenção v$($ScriptConfig.Version)..." -Type Info
 
     try {
-        Show-EnvironmentCheck   # #8/#9/#11: pré-flight (ambiente + baseline de espaço)
+        Show-EnvironmentCheck
 
         if ($Unattended) {
-            # #12: modo desatendido — roda a Rotina Colégio sem menu/prompts e encerra.
-            # Checado ANTES de $Gui de proposito: -Gui agora e' $true por padrao, entao sem
+            # Checado ANTES de $Gui de proposito: -Gui e' $true por padrao, entao sem
             # essa ordem uma automacao com -Unattended (ex.: tarefa agendada) abriria uma
             # janela em vez de rodar silenciosa.
             Write-Log "🤖 Modo desatendido: executando a Rotina Colégio sem menu..." -Type Warning
@@ -8572,9 +8143,8 @@ function Start-ScriptSupremo {
         }
 
         if ($Gui) {
-            # Interface grafica (WPF) em vez do menu de texto. NOVO: ligado por padrao --
-            # ao carregar o script (local ou via irm | iex, sem argumentos), a GUI ja abre
-            # direto. Use -Gui:$false pra cair no menu de texto classico.
+            # Ligado por padrao: ao carregar o script (local ou via irm | iex, sem argumentos),
+            # a GUI ja abre direto. Use -Gui:$false pra cair no menu de texto classico.
             Show-Gui
             return
         }
@@ -8587,7 +8157,7 @@ function Start-ScriptSupremo {
 }
 
 # -------------------------------------------------------------------------
-# 🔧 FUNÇÕES AUXILIARES FALTANTES
+# 🔧 FUNÇÕES AUXILIARES
 # -------------------------------------------------------------------------
 
 function Grant-WriteProgress {
@@ -8603,35 +8173,6 @@ function Grant-WriteProgress {
     # Em modo WhatIf não exibe Write-Progress para não poluir a saída de debug.
     if (-not $WhatIfPreference) {
         Write-Progress -Activity $Activity -Status $Status -PercentComplete $PercentComplete
-    }
-}
-
-# CORREÇÃO #3 (auditoria): unifica os dois nomes históricos (Safe-WriteProgress e
-# Grant-WriteProgress) numa única implementação. Assim as ~181 chamadas existentes de
-# QUALQUER um dos nomes passam a usar a MESMA lógica, sem precisar renomear cada chamada
-# nem depender do fallback aninhado dentro de Invoke-BloatwareReview.
-function Safe-WriteProgress {
-    param(
-        [string]$Activity,
-        [string]$Status,
-        [int]$PercentComplete
-    )
-    Grant-WriteProgress -Activity $Activity -Status $Status -PercentComplete $PercentComplete
-}
-
-function Grant-TrackProgress {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory=$true)][string]$Activity,
-        [Parameter(Mandatory=$true)][int]$CurrentStep,
-        [Parameter(Mandatory=$true)][int]$TotalSteps
-    )
-    try {
-        $percent = [math]::Min(100, ([math]::Max(0, $CurrentStep) / $TotalSteps) * 100)
-        Grant-WriteProgress -Activity $Activity -Status "Etapa $CurrentStep de $TotalSteps" -PercentComplete $percent -ErrorAction Stop
-        Write-Log -Message "Progresso de '$Activity': $percent% (Etapa $CurrentStep/$TotalSteps)." -Type Debug
-    } catch {
-        Write-Log -Message "Erro ao atualizar progresso para '$Activity': $($_.Exception.Message)" -Type Warning
     }
 }
 
@@ -8664,16 +8205,60 @@ function Test-CommandExists {
 }
 
 # -------------------------------------------------------------------------
-# HELPERS ADICIONADOS (pré-flight, relatório e leitura de menu padronizada)
+# HELPERS (pré-flight, relatório e leitura de menu padronizada)
 # -------------------------------------------------------------------------
 
-# #10: leitor único de tecla de menu — retorna o caractere em MAIÚSCULO. Substitui a
-# mistura de [Console]::ReadKey().Key (enum) x RawUI.ReadKey().Character (char).
+# Leitor único de tecla de menu: devolve o caractere em MAIÚSCULO.
 function Read-MenuKey {
     return [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
 }
 
-# #11: espaço livre (GB) no drive informado (padrão: drive do sistema).
+# Motor único dos menus de texto: desenha o título e as linhas, lê a tecla e executa a ação do item.
+# Itens: Tecla, Rotulo, Cor (opcional), Acao (scriptblock; sem Acao = "Voltar") e Sucesso (padrão $true).
+# Estilo Moldura: título dentro de moldura, borda final, Show-SuccessMessage após cada ação com Sucesso
+#   e aviso de opção inválida. Estilo Colchete: título "[TÍTULO]", sem borda final nem aviso; o
+#   Show-SuccessMessage roda após qualquer tecla que não seja "Voltar" (inclusive tecla desconhecida).
+function Show-MenuSupremo {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Titulo,
+        [ValidateSet('Moldura', 'Colchete')][string]$Estilo = 'Moldura',
+        [Parameter(Mandatory)][object[]]$Itens
+    )
+    $borda = '=' * 45
+    do {
+        Clear-Host
+        Write-Host $borda -ForegroundColor Cyan
+        if ($Estilo -eq 'Colchete') { Write-Host "`n[$Titulo]" -ForegroundColor Cyan }
+        else { Write-Host " $Titulo" -ForegroundColor Cyan }
+        Write-Host $borda -ForegroundColor Cyan
+        foreach ($item in $Itens) {
+            $linha = " $($item.Tecla)) $($item.Rotulo)"
+            if ($item.Cor) { Write-Host $linha -ForegroundColor $item.Cor } else { Write-Host $linha }
+        }
+        if ($Estilo -eq 'Moldura') { Write-Host $borda -ForegroundColor Cyan }
+
+        $key = Read-MenuKey
+        $escolhido = $null
+        foreach ($item in $Itens) { if ($item.Tecla -eq $key) { $escolhido = $item; break } }
+
+        if ($null -eq $escolhido) {
+            if ($Estilo -eq 'Moldura') {
+                Write-Host 'Opção inválida. Pressione qualquer tecla para continuar...' -ForegroundColor Yellow
+                $null = Read-MenuKey
+            } else {
+                Show-SuccessMessage
+            }
+        } elseif ($null -eq $escolhido.Acao) {
+            return
+        } else {
+            & $escolhido.Acao
+            if ($Estilo -eq 'Colchete' -or $escolhido.Sucesso -ne $false) { Show-SuccessMessage }
+        }
+    } while ($true)
+}
+
+# Espaço livre (GB) no drive informado (padrão: drive do sistema).
 function Get-FreeSpaceGB {
     param([string]$Drive = $env:SystemDrive)
     try {
@@ -8683,7 +8268,7 @@ function Get-FreeSpaceGB {
     } catch { return $null }
 }
 
-# #8/#9/#11: verificação de ambiente antes do menu — não altera nada, só informa.
+# Verificação de ambiente antes do menu: não altera nada, só informa.
 function Show-EnvironmentCheck {
     Write-Log "=== Verificação de ambiente (pré-flight) ===" -Type Info
     $os = [Environment]::OSVersion.Version
@@ -8713,7 +8298,7 @@ function Show-EnvironmentCheck {
     Write-Log "===========================================" -Type Info
 }
 
-# #11: relatório final de espaço liberado (compara com a baseline capturada no pré-flight).
+# Relatório final de espaço liberado (compara com a baseline capturada no pré-flight).
 function Show-CleanupReport {
     $depois = Get-FreeSpaceGB
     if ($null -ne $global:FreeSpaceBaselineGB -and $null -ne $depois) {
@@ -8724,6 +8309,203 @@ function Show-CleanupReport {
         Write-Log $msg -Type Success
         Write-Log "=======================" -Type Success
     }
+}
+
+# ----------------------------------------------------------------------------
+# Catálogo de ações (fonte de verdade, compartilhada com a GUI). Todas as Funcoes existem neste arquivo.
+# Destr = $true marca ações destrutivas. Params (opcional) = parâmetros da ação.
+#   Param: @{ Nome; Rotulo; Tipo='text'|'paths'|'files'|'switch'|'choice'|'password'; Default; Opcoes; Exemplo; Pasta=$true; Arquivo=$true }
+# Cartao (opcional) = rótulo do cartão de status da GUI que aponta para a ação; a ordem dos cartões é a alfabética do rótulo.
+# -SemApps pula a leitura da lista de apps (Params de Install-Applications ficam vazios).
+# ----------------------------------------------------------------------------
+function Get-SupremoAcoes {
+    param([switch]$SemApps)
+    # Um checkbox por app para "Instalar aplicativos" (mesma fonte de Install-Applications:
+    # Get-ScriptSupremoAppsList). Os marcados viram um único -Apps na montagem do splat.
+    $paramsInstalarApps = @()
+    if (-not $SemApps) {
+        try {
+            foreach ($appDisp in (Get-ScriptSupremoAppsList)) {
+                # Checkbox começa vazio: só instala o que o usuário marcar (Install-Applications sem -Apps instalaria TUDO).
+                $paramsInstalarApps += @{ Nome = "App_$($appDisp.Id)"; Rotulo = "$($appDisp.Name)  ($($appDisp.Id))"; Tipo = 'switch'; Default = $false; AppObj = $appDisp }
+            }
+        } catch { $paramsInstalarApps = @() }
+    }
+
+    $acoes = @(
+        # --- Limpeza ---
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Agendar CHKDSK no reinício';          Func='New-ChkDsk';                  Desc='Executa "chkdsk C: /f /r /x". Como o disco do sistema está em uso, o Windows agenda a verificação para a próxima reinicialização e repara erros e setores defeituosos.'; Destr=$false }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Varredura de limpeza (escolher o que remover)'; Func='Invoke-CleanupReview'; Desc='Lista as pastas de cache e temporários (TEMP do usuário, Windows\Temp, Prefetch, cache do Windows Update e relatórios de erro) com o tamanho de cada uma. Marque o que deseja limpar e confirme: só as pastas marcadas são esvaziadas. Nada é removido antes da confirmação.'; Destr=$true }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Limpar arquivos e pastas vazias';     Func='Clear-EmptyFilesAndFolders';  Desc='Remove arquivos de 0 byte e pastas vazias (protege .gitkeep e desktop.ini). Suporta simulação.'; Destr=$true; Params=@(
+                                            @{ Nome='Path';             Rotulo='Pastas-raiz (vazio = %TEMP% padrão)'; Tipo='paths';  Default=''; Exemplo='Ex.: D:\Outra Pasta;E:\Downloads (separe várias pastas por ;)'; Pasta=$true }
+                                            @{ Nome='IncludeEmptyFiles'; Rotulo='Também remover arquivos de 0 byte';    Tipo='switch'; Default=$true }
+                                          ) }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Limpar arquivos temporários';         Func='Clear-TemporaryFiles';        Desc='Apaga tudo dentro de %TEMP% (pasta temporária do usuário) e C:\Windows\Temp.'; Destr=$true }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Limpar cache do Windows Update';      Func='Clear-WUCache';               Desc='Para o serviço Windows Update (wuauserv), apaga os arquivos baixados em C:\Windows\SoftwareDistribution\Download e reinicia o serviço. Resolve atualizações travadas ou corrompidas.'; Destr=$true }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Limpar Prefetch';                     Func='Clear-Prefetch';              Desc='Apaga os arquivos em C:\Windows\Prefetch (cache de programas usados com frequência; o Windows recria aos poucos).'; Destr=$true }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Limpar WinSxS (componentes)';         Func='Clear-WinSxS';                Desc='Executa "DISM /Online /Cleanup-Image /StartComponentCleanup /ResetBase". Reduz a pasta WinSxS de forma permanente. Atenção: com /ResetBase, as atualizações já instaladas deixam de poder ser desinstaladas.'; Destr=$true }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Limpeza profunda do sistema';         Func='Clear-DeepSystemCleanup';     Desc='Remove logs antigos do CBS e do DISM e os arquivos de despejo de memória (minidumps e Memory.dmp) em C:\Windows.'; Destr=$true }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Otimizar volumes (desfrag/ReTrim)';   Func='Optimize-Volumes';            Desc='Em cada volume fixo: se for NTFS, roda desfragmentação; se não for NTFS/FAT32/exFAT (normalmente SSD), roda ReTrim. FAT32 e exFAT são pulados. A escolha é pelo sistema de arquivos, não detecta HDD ou SSD de fato.'; Destr=$false }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Remover arquivos duplicados';         Func='Remove-DuplicateFiles';       Desc='Procura duplicatas com conteúdo idêntico (hash SHA256) em Downloads, Documentos, Área de Trabalho, Imagens, Vídeos e Música (com subpastas). Mantém 1 cópia por grupo. Por padrão MOVE as demais para revisão em C:\ScriptsLogs\Duplicatas_<data>, com backup automático. Marque "Deletar" para apagar de verdade.'; Destr=$true; Params=@(
+                                            @{ Nome='Path';    Rotulo='Pastas-raiz (vazio = Downloads, Documentos, Área de Trabalho, Imagens, Vídeos e Música)'; Tipo='paths'; Default=''; Exemplo='Ex.: D:\Fotos;E:\Backup (separe várias pastas por ;)'; Pasta=$true }
+                                            @{ Nome='Manter';  Rotulo='Qual cópia manter em cada grupo'; Tipo='choice'; Default='MaisAntigo'; Opcoes=@('Maior','MaisAntigo','MaisNovo') }
+                                            @{ Nome='TiposArquivo'; Rotulo='Filtrar por extensão (vazio = todos)'; Tipo='paths'; Default=''; Exemplo='Ex.: *.jpg;*.pdf (separe por ;)' }
+                                            @{ Nome='IncluirComuns'; Rotulo='Filtrar só tipos comuns (fotos, vídeos, documentos e zip)'; Tipo='switch'; Default=$false }
+                                            @{ Nome='TamanhoMinimoKB'; Rotulo='Ignorar arquivos menores que (KB)'; Tipo='text'; Default='1' }
+                                            @{ Nome='Deletar'; Rotulo='Deletar de verdade (em vez de só mover para revisão)'; Tipo='switch'; Default=$false }
+                                            @{ Nome='SemBackup'; Rotulo='Desativar o backup automático antes de mover ou deletar'; Tipo='switch'; Default=$false }
+                                          ) }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Remover pasta Windows.old';          Func='Remove-WindowsOld';           Desc='Se existir C:\Windows.old (backup da instalação anterior, criado em atualizações de versão), apaga a pasta inteira. Libera vários GB.'; Destr=$true }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Rotina completa de limpeza';         Func='Invoke-Cleanup';              Desc='Roda em sequência: limpeza profunda, Prefetch, spooler de impressão, temporários, arquivos e pastas vazias, cache do Windows Update, WinSxS, limpeza de rede (ARP, DNS, temp, spooler, WU, WinSxS, limpeza profunda, Windows.old, CHKDSK, otimização de volumes), remove Windows.old, faz backup do registro, desativa SMBv1 e roda DISM e SFC.'; Cartao='Limpeza'; Destr=$true }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Verificação DISM';                    Func='Invoke-DISM-Scan';            Desc='DISM /RestoreHealth: repara a imagem de componentes do Windows.'; Destr=$false }
+        [pscustomobject]@{ Cat='Limpeza'; Titulo='Verificação SFC';                    Func='Invoke-SFC-Scan';             Desc='sfc /scannow: verifica e repara arquivos de sistema.'; Destr=$false }
+
+        # --- Privacidade ---
+        [pscustomobject]@{ Cat='Privacidade'; Titulo='Desativar Cortana e pesquisa online'; Func='Disable-Cortana-AndSearch'; Desc='Pelo registro: desativa a Cortana (AllowCortana=0) e a busca na nuvem e no Bing (AllowCloudSearch=0), além de ajustes de telemetria e relatório de erros.'; Destr=$false }
+        [pscustomobject]@{ Cat='Privacidade'; Titulo='Desativar serviços desnecessários'; Func='Disable-UnnecessaryServices'; Desc='Desativa DiagTrack e dmwappushservice (telemetria), WMPNetworkSvc, serviços do Xbox, MapsBroker, Fax, RemoteRegistry, RetailDemo e WerSvc (relatório de erros), entre outros de baixo uso. Não mexe em biometria (WbioSrvc), compartilhamento de internet (SharedAccess), localização (lfsvc), TrkWks nem PrintNotify.'; Destr=$true }
+        [pscustomobject]@{ Cat='Privacidade'; Titulo='Desativar Windows Recall';        Func='Disable-WindowsRecall';       Desc='Ajustes de registro que desativam o Windows Recall (gravação de tela do Windows 11 24H2 ou superior), se o recurso estiver presente.'; Destr=$false }
+        [pscustomobject]@{ Cat='Privacidade'; Titulo='Endurecimento de privacidade';    Func='Enable-PrivacyHardening';     Desc='Equivale a Privacidade consolidada (Set-PrivacyBaseline): telemetria, ID de publicidade e coleta de entrada, junto com os demais ajustes. Mantida por compatibilidade.'; Destr=$false }
+        [pscustomobject]@{ Cat='Privacidade'; Titulo='Forçar remoção do OneDrive';      Func='Remove-OneDrive-AndRestoreFolders'; Desc='Desinstala o OneDrive e restaura Documentos, Imagens, Área de Trabalho e outras pastas para as pastas locais, fora da sincronização.'; Destr=$true }
+        [pscustomobject]@{ Cat='Privacidade'; Titulo='Prevenção de bloatware e privacidade'; Func='Grant-PrivacyAndBloatwarePrevention'; Desc='Equivale a Privacidade consolidada (Set-PrivacyBaseline); os itens opcionais continuam seguindo $ScriptConfig.PrivacyTweaks (ex.: Wi-Fi Sense). Mantida por compatibilidade.'; Destr=$false }
+        [pscustomobject]@{ Cat='Privacidade'; Titulo='Privacidade consolidada';       Func='Set-PrivacyBaseline';         Desc='Linha de base única de privacidade (une as três funções antigas): telemetria, diagnóstico e feedback, publicidade e sugestões, localização, Cortana e Bing, apps em segundo plano, câmera e microfone, Wi-Fi Sense, SMBv1, prevenção de bloatware, OneDrive e Game Bar. Mantém UAC, SmartScreen, Defender e Windows Update. Chaves do usuário valem só para a conta atual.'; Destr=$false }
+        [pscustomobject]@{ Cat='Privacidade'; Titulo='Reforço de segurança (Defender)';  Func='Enable-WindowsHardening';     Desc='Aplica configurações de segurança do Microsoft Defender (ASR, bloqueio na nuvem, PUA e outras).'; Destr=$false }
+        [pscustomobject]@{ Cat='Bloatware'; Titulo='Varredura de bloatware (escolher o que remover)'; Func='Invoke-BloatwareReview';     Desc='Lista os apps Appx e os programas instalados (sem componentes do Windows) numa janela com checkbox. Os que costumam ser bloatware de fábrica já vêm marcados. Remove só o que você marcar e salva o relatório em C:\ScriptsLogs.'; Cartao='Bloatware'; Destr=$true }
+        [pscustomobject]@{ Cat='Bloatware'; Titulo='Remover bloatware (padrão)';     Func='Remove-SystemBloatware';      Desc='Remove apps pré-instalados que não são do colégio (Bing, News, Weather, Xbox, Solitaire etc.), respeitando a lista de exceções: winget, Terminal, Store, Calculadora, Fotos, Defender e codecs ficam. O Edge não é removido. Pastas do OneDrive só com -ConfirmarOneDrive.'; Destr=$true }
+        [pscustomobject]@{ Cat='Bloatware'; Titulo='Rotina completa de bloatware';    Func='Invoke-Bloatware';            Desc='Roda em sequência: prevenção de bloatware e privacidade, remover bloatware (padrão, sem remover o Edge), desativar serviços desnecessários, desativar Recall, forçar remoção do OneDrive e remover pasta Windows.old.'; Destr=$true }
+        [pscustomobject]@{ Cat='Desinstalações'; Titulo='Varredura de desinstalações (escolher o que remover)'; Func='Invoke-UninstallReview'; Desc='Lê tudo o que há na máquina: apps da Store, programas que vêm com o notebook (Lenovo, McAfee, Dropbox etc.), programas instalados e programas do usuário atual. Mostra tudo com os checkboxes vazios. Marque o que deseja e confirme: a remoção é silenciosa e só atinge os itens marcados. Componentes do Windows, runtimes, drivers e atualizações não aparecem. O relatório fica em C:\ScriptsLogs.'; Destr=$true }
+        [pscustomobject]@{ Cat='Scripts externos'; Titulo='Atualizar o Script Supremo pela URL'; Func='Update-ScriptFromCloud'; Desc='Baixa a versão mais recente do Script Supremo do GitHub (https) e executa em seguida.'; Destr=$true }
+        [pscustomobject]@{ Cat='Scripts externos'; Titulo='Chris Titus Toolbox'; Func='Invoke-ChrisTitusToolbox'; Desc='Baixa e executa o toolbox de terceiros christitus.com/win como administrador. Roda código remoto: use com cuidado.'; Destr=$true }
+        [pscustomobject]@{ Cat='Scripts externos'; Titulo='Ativador get.activated.win'; Func='Invoke-WindowsActivator'; Desc='Baixa e executa o script de terceiros get.activated.win como administrador. Roda código remoto: use com cuidado.'; Destr=$true }
+        [pscustomobject]@{ Cat='Privacidade'; Titulo='Segurança de macros do Office';   Func='Grant-HardenOfficeMacros';     Desc='Desabilita macros perigosos do Office (Word, Excel e PowerPoint).'; Destr=$false }
+
+        # --- Rede ---
+        [pscustomobject]@{ Cat='Rede'; Titulo='Adicionar rede Wi-Fi';                  Func='Add-WiFiNetwork';             Desc='Adiciona o perfil de rede Wi-Fi "VemProMundo - Adm". A senha vem de CMS_WIFI_KEY ou de WiFi.local.json. Use o campo abaixo só para informar outra senha. O campo é mascarado e a senha não é gravada.'; Destr=$false; Params=@(
+                                            @{ Nome='WifiKey'; Rotulo='Senha do Wi-Fi (opcional: deixe em branco para usar a configurada)'; Tipo='password'; Default=''; Exemplo='Só preencha para substituir a senha já configurada.' }
+                                          ) }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Configurar DNS Google e Cloudflare';    Func='Set-DnsGoogleCloudflare';     Desc='Define DNS Google e Cloudflare só no adaptador ativo, com gateway, físico e fora de domínio. Guarda o DNS anterior em C:\ScriptsLogs\dns_backup.json. Não altera adaptadores virtuais (Hyper-V, VPN, Bluetooth).'; Destr=$false }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Desativar IPv6';                        Func='Disable-IPv6';                Desc='Desativa o IPv6 pelo registro (DisabledComponents = 0xFF em Tcpip6\Parameters) em todos os adaptadores. Precisa reiniciar o computador para valer.'; Destr=$false }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Instalar impressoras de rede';          Func='Install-NetworkPrinters';     Desc='Instala os drivers (Epson WF-C5810, Epson L3250 e Samsung M337x/387x/407x) da pasta de drivers compartilhada e cadastra as impressoras da unidade 2 por IP, porta 9100.'; Cartao='Impressoras'; Destr=$false }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Limpar cache ARP';                      Func='Clear-ARP';                   Desc='Executa "netsh interface ip delete arpcache". Limpa a tabela ARP (mapeamento IP e MAC) da rede local.'; Destr=$false }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Limpar cache DNS';                      Func='Clear-DNS';                   Desc='Executa "ipconfig /flushdns". Limpa o cache local de resolução de nomes.'; Destr=$false }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Limpar spooler de impressão';           Func='Clear-PrintSpooler';          Desc='Para o serviço Spooler, apaga os arquivos presos em C:\Windows\System32\spool\PRINTERS e reinicia o serviço. Resolve impressões presas na fila.'; Destr=$false }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Mostrar informações de rede';           Func='Show-NetworkInfo';            Desc='Mostra "ipconfig /all" e um resumo de cada adaptador (interface, IPv4, gateway e servidor DNS) via Get-NetIPConfiguration.'; Destr=$false }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Otimizar desempenho de rede';          Func='Optimize-NetworkPerformance'; Desc='Ajustes seguros por registro e netsh: RSS (multi-core), descoberta de MTU, TTL e sem limitação de banda. Não desativa mais o auto-ajuste nem o provedor de congestionamento.'; Destr=$false }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Preparar acesso remoto e TrustedHosts'; Func='Initialize-AcessoRemoto'; Desc='Equivale ao PWS.cmd: define a política de execução do usuário como RemoteSigned, coloca as redes como Privadas, liga o WinRM e libera o firewall, instala/atualiza o PowerShell 7 e, se você informar, inclui hosts ou faixas no TrustedHosts (preserva o que já estava). Não cria conta nem senha de administrador. Exige Administrador.'; Destr=$false; Params=@(
+                                            @{ Nome='TrustedHosts'; Rotulo='Hosts ou faixas para o TrustedHosts (opcional)'; Tipo='text'; Default=''; Exemplo='Separe por vírgula. Ex.: NOTE-01,192.168.1.* (vazio = não altera; * sozinho é recusado)' }
+                                            @{ Nome='FaixaLocal'; Rotulo='Incluir também a faixa /24 da rede atual deste notebook (ex.: 192.168.1.*)'; Tipo='switch'; Default=$false }
+                                            @{ Nome='SemPowerShell7'; Rotulo='Pular a instalação/atualização do PowerShell 7'; Tipo='switch'; Default=$false }
+                                          ) }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Resetar Google Drive Desktop';          Func='Reset-GoogleDriveDesktop';    Desc='Encerra o Google Drive para computador, apaga cache, configurações e contas conectadas localmente (AppData e a chave HKCU\Software\Google\DriveFS) e reabre o app para novo login. NÃO apaga nada da nuvem, mas alterações locais ainda não sincronizadas podem ser perdidas.'; Destr=$true }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Rotina completa de rede';               Func='Invoke-NetworkUtilities';     Desc='Roda em sequência: adiciona o Wi-Fi "VemProMundo - Adm", limpa ARP e DNS, limpa o spooler, desativa IPv6, instala as impressoras de rede, aplica as otimizações de rede, configura DNS Google e Cloudflare, mostra as informações de rede e testa a velocidade da internet.'; Cartao='Rede'; Destr=$false }
+        [pscustomobject]@{ Cat='Rede'; Titulo='Testar velocidade da internet';         Func='Test-InternetSpeed';          Desc='Instala o Speedtest CLI da Ookla (Ookla.Speedtest.CLI) pelo winget, se ainda não estiver instalado, e roda o teste de download, upload e ping, com tempo limite de 3 minutos e log.'; Destr=$false }
+
+        # --- Sistema ---
+        [pscustomobject]@{ Cat='Sistema'; Titulo='Criar contas Suporte e Colégio';    Func='Invoke-ContasEscola';         Desc='Cria a conta Suporte (administradora, para manutenção) e a conta Colégio (padrão, para uso diário), se ainda não existirem. As senhas são digitadas em janelas mascaradas e nunca são gravadas. A conta Colégio só sai dos administradores com a sessão Suporte ativa.'; Cartao='Contas'; Destr=$true; Params=@(
+                                            @{ Nome='SenhaSuporte'; Rotulo='Senha da conta Suporte (campo mascarado, nunca gravada)'; Tipo='password'; Default=''; Exemplo='Em branco: a conta Suporte não é criada.' }
+                                            @{ Nome='SenhaColegio'; Rotulo='Senha da conta Colégio (campo mascarado, nunca gravada)'; Tipo='password'; Default=''; Exemplo='Em branco: a conta Colégio não é criada.' }
+                                          ) }
+        [pscustomobject]@{ Cat='Sistema'; Titulo='Criar ponto de restauração';        Func='New-SystemRestorePoint';      Desc='Habilita a Proteção do Sistema e cria um ponto de restauração.'; Destr=$false }
+        [pscustomobject]@{ Cat='Sistema'; Titulo='Efeitos visuais para desempenho';   Func='Set-VisualPerformance';       Desc='Pelo registro: VisualFXSetting=2 ("Ajustar para obter um melhor desempenho") e ajusta o UserPreferencesMask. Desliga animações, sombras e transparências. Pode ser preciso reiniciar o Explorer.'; Destr=$false }
+        [pscustomobject]@{ Cat='Sistema'; Titulo='Otimizações gerais do sistema';     Func='Grant-SystemOptimizations';   Desc='Ativa a otimização de inicialização (BootOptimizeFunction) e outros ajustes gerais de registro.'; Destr=$false }
+        [pscustomobject]@{ Cat='Sistema'; Titulo='Otimizar desempenho do Explorer';   Func='Optimize-ExplorerPerformance'; Desc='Pelo registro: desativa animações de seleção e sombra dos ícones e da barra de tarefas, e desliga os painéis de detalhes e visualização do Explorer.'; Destr=$false }
+        [pscustomobject]@{ Cat='Sistema'; Titulo='Plano de energia otimizado';        Func='Set-OptimizedPowerPlan';      Desc='Ativa o plano de energia "Alto desempenho" (powercfg). Se o plano estiver oculto no sistema, cria uma cópia a partir do GUID embutido (powercfg /duplicatescheme) e ativa. Mantém a inicialização rápida LIGADA. Não altera tempos de tela.'; Destr=$false }
+        [pscustomobject]@{ Cat='Sistema'; Titulo='Renomear notebook';                 Func='Rename-Notebook';             Desc='Renomeia o computador. Requer reinício para aplicar.'; Destr=$false; Params=@(
+                                            @{ Nome='NovoNome'; Rotulo='Novo nome do notebook'; Tipo='text'; Default=''; Exemplo='Ex.: CMS-NOTE-14 (sem espaços nem acentos, máximo de ~15 caracteres)' }
+                                          ) }
+
+        # --- Personalização ---
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Ajustes de UI (widgets e barra)'; Func='Grant-UITweaks';          Desc='Aplica os ajustes de UI configurados em $ScriptConfig.UITweaks (ex.: ocultar o botão de Widgets no Windows 11). Só faz algo para as opções ativadas na configuração do script.'; Destr=$false }
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Ativar tema escuro';          Func='Enable-DarkTheme';            Desc='Registro: AppsUseLightTheme=0 e SystemUsesLightTheme=0 (HKCU\...\Themes\Personalize). Ativa o modo escuro nos apps e no shell do Windows.'; Destr=$false }
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Finalizar tarefa na barra';   Func='Enable-TaskbarEndTask';       Desc='Registro: TaskbarEndTask=1. Adiciona "Finalizar tarefa" no menu do botão direito da barra de tarefas. Só funciona no Windows 11 build 23430 ou superior (a função verifica e avisa).'; Destr=$false }
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Habilitar sudo';              Func='Enable-Sudo';                 Desc='Registro: EnableSudo=1. Ativa o "sudo" nativo do Windows 11 24H2 ou superior. Precisa fechar e abrir o terminal para valer.'; Destr=$false }
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Histórico da área de transferência'; Func='Enable-ClipboardHistory'; Desc='Registro: EnableClipboardHistory=1. Ativa o histórico da área de transferência (Win+V).'; Destr=$false }
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Menu de contexto clássico';   Func='Enable-ClassicContextMenu';   Desc='Restaura o menu de contexto clássico, com todas as opções de uma vez, no lugar do menu reduzido do Windows 11.'; Destr=$false }
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Restaurar apps após reinício'; Func='Enable-RestartAppsAfterReboot'; Desc='Registro: RestartApps=1 (HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon). Reabre os programas que estavam abertos antes do reinício.'; Destr=$false }
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Segundos no relógio';         Func='Enable-TaskbarSeconds';       Desc='Registro: ShowSecondsInSystemClock=1. Mostra os segundos no relógio da barra de tarefas.'; Destr=$false }
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Atualizações de outros produtos Microsoft'; Func='Enable-OtherMicrosoftUpdates'; Desc='Registro: EnableFeaturedSoftware=1. Faz o Windows Update atualizar também outros produtos Microsoft instalados.'; Destr=$false }
+        [pscustomobject]@{ Cat='Personalização'; Titulo='Windows Update antecipado';   Func='Enable-WindowsUpdateFast';    Desc='Registro: IsContinuousInnovationOptedIn=1. Recebe atualizações assim que disponíveis, antes do lançamento padrão.'; Destr=$false }
+
+        # --- Diagnósticos ---
+        [pscustomobject]@{ Cat='Diagnósticos'; Titulo='Diagnósticos avançados';        Func='Invoke-All-DiagnosticsAdvanced'; Desc='Roda em sequência: informações do sistema, uso de disco, informações de rede, SFC, DISM, saúde dos discos (SMART) e agenda o teste de memória do Windows.'; Destr=$false }
+        [pscustomobject]@{ Cat='Diagnósticos'; Titulo='Informações do sistema';        Func='Show-SystemInfo';             Desc='Executa "systeminfo" e mostra no log: versão do Windows, memória, hotfixes e outros dados.'; Destr=$false }
+        [pscustomobject]@{ Cat='Diagnósticos'; Titulo='Testar memória';                Func='Test-Memory';                 Desc='Abre a Ferramenta de Diagnóstico de Memória do Windows (mdsched.exe). É preciso escolher reiniciar o computador para o teste rodar.'; Destr=$false }
+        [pscustomobject]@{ Cat='Diagnósticos'; Titulo='Uso de disco';                  Func='Show-DiskUsage';              Desc='Mostra uma tabela com letra, rótulo, tamanho total e espaço livre (em GB) de cada volume.'; Destr=$false }
+
+        # --- Restauração ---
+        [pscustomobject]@{ Cat='Restauração'; Titulo='Backup do registro';             Func='Backup-Registry';             Desc='Exporta HKLM\SOFTWARE, HKLM\SYSTEM e HKCU para 3 arquivos .reg em uma pasta nova em Documentos (reg_backup_<data_hora>).'; Destr=$false }
+        [pscustomobject]@{ Cat='Restauração'; Titulo='Desfazer reforço de privacidade'; Func='Undo-PrivacyHardening';     Desc='Desfaz os ajustes aplicados por "Endurecimento de privacidade" (Enable-PrivacyHardening).'; Destr=$false }
+        [pscustomobject]@{ Cat='Restauração'; Titulo='Desfazer tudo (rotina)';         Func='Invoke-Undo';                 Desc='Roda em sequência: reativa as notificações da Central de Ações, restaura os tweaks do Painel de Controle, restaura IPv6 e UAC padrão, restaura macros do Office, reinstala o OneDrive, restaura o registro (backup mais recente) e restaura os efeitos visuais padrão.'; Destr=$true }
+        [pscustomobject]@{ Cat='Restauração'; Titulo='Reinstalar OneDrive';            Func='Restore-OneDrive';            Desc='Executa C:\Windows\SysWOW64\OneDriveSetup.exe (instalador do próprio Windows). Se o arquivo não existir, avisa o erro e não faz nada.'; Destr=$false }
+        [pscustomobject]@{ Cat='Restauração'; Titulo='Restaurar registro';             Func='Restore-Registry';            Desc='Restaura o registro (HKLM\SOFTWARE, HKLM\SYSTEM e HKCU) a partir de uma pasta de backup gerada por "Backup do registro".'; Destr=$true; Params=@(
+                                            @{ Nome='BkpPath'; Rotulo='Pasta do backup do registro'; Tipo='text'; Default=''; Exemplo='Ex.: C:\Users\SeuUsuario\Documents\reg_backup_20260814_140000'; Pasta=$true }
+                                          ) }
+        [pscustomobject]@{ Cat='Restauração'; Titulo='Restaurar todos os padrões';     Func='Restore-SystemDefaults';      Desc='Grava de volta os valores padrão de fábrica do Windows no registro (Explorer, efeitos visuais, privacidade e outros). Desfaz de uma vez os tweaks de Painel de Controle, Privacidade, Extras e o endurecimento de privacidade.'; Destr=$true }
+
+        # --- Instalação ---
+        [pscustomobject]@{ Cat='Instalação'; Titulo='Atualizar PowerShell';           Func='Update-PowerShell';           Desc='Instala ou atualiza o PowerShell (aka.ms/install-powershell).'; Destr=$false }
+        [pscustomobject]@{ Cat='Instalação'; Titulo='Atualizações do Windows (escolher o modo)'; Func='Grant-WindowsUpdates'; Desc='Usa o módulo PSWindowsUpdate. Listar só mostra o que está pendente. Críticas instala só as de segurança e as críticas. Todas instala tudo. O computador só reinicia sozinho se a opção de reinício automático for marcada.'; Destr=$true; Params=@(
+                                            @{ Nome='Modo'; Rotulo='Modo de atualização'; Tipo='choice'; Default='Listar'; Opcoes=@('Criticas','Listar','Todas') }
+                                            @{ Nome='AutoReboot'; Rotulo='Reiniciar automaticamente se for preciso'; Tipo='switch'; Default=$false }
+                                          ) }
+        [pscustomobject]@{ Cat='Instalação'; Titulo='Atualizar Windows e drivers';     Func='Update-WindowsAndDrivers';    Desc='Instala o módulo PSWindowsUpdate (se faltar) e roda Get-WindowsUpdate com instalação automática, sem reiniciar sozinho. Depois roda "winget upgrade --all", que atualiza TODOS os programas instalados pelo winget, não só drivers.'; Destr=$false }
+        [pscustomobject]@{ Cat='Instalação'; Titulo='Instalar aplicativos';           Func='Install-Applications';        Desc='Escolha os aplicativos abaixo (winget; usa Apps.json se existir) e clique em Executar. Janela de checkbox com "Marcar todos" e "Desmarcar todos".'; Cartao='Apps'; Destr=$false; Params=$paramsInstalarApps }
+        [pscustomobject]@{ Cat='Instalação'; Titulo='Instalar apps portáteis';        Func='Install-PortableApps';        Desc='Copia para C:\Portateis os apps portáteis da pasta compartilhada da Tecnologia (cada pasta com um .exe) que você marcar na janela de checkbox, e cria atalho no menu Iniciar.'; Cartao='Portáteis'; Destr=$false }
+        [pscustomobject]@{ Cat='Instalação'; Titulo='Instalar Lightshot';             Func='Install-Lightshot';           Desc='Instala (ou atualiza para) a versão mais recente do Lightshot pelo winget (Skillbrains.Lightshot).'; Destr=$false }
+        [pscustomobject]@{ Cat='Instalação'; Titulo='Instalar perfil PowerShell (produtividade)'; Func='Install-PowerShellProfile'; Desc='Instala uma cópia "limpa" do perfil pessoal neste notebook: funções de log, limpeza e rede, aliases, e PSReadLine, oh-my-posh, Terminal-Icons, zoxide e PSFzf (cada um só ativa se já estiver instalado). Faz backup do perfil existente antes de sobrescrever. Precisa abrir um terminal novo depois.'; Destr=$true; Params=@(
+                                            @{ Nome='Modo'; Rotulo='Modo do perfil'; Tipo='choice'; Default='Basico'; Opcoes=@('Aprimorado','Basico'); Exemplo='Básico: funções e aliases. Aprimorado: acrescenta PSReadLine, oh-my-posh, Terminal-Icons, zoxide e PSFzf.' }
+                                            @{ Nome='SemBackup'; Rotulo='Desativar o backup automático do perfil existente antes de sobrescrever'; Tipo='switch'; Default=$false }
+                                          ) }
+        [pscustomobject]@{ Cat='Instalação'; Titulo='Reparar Ferramenta de Captura e instalar Lightshot'; Func='Invoke-ScreenshotToolFix'; Desc='Corrige a Ferramenta de Captura nativa (reativa o Print Screen, reregistra o pacote Microsoft.ScreenSketch e confirma a instalação pelo winget ou pela Microsoft Store) e em seguida instala a versão mais recente do Lightshot. Uso típico: o print nativo parou de funcionar.'; Destr=$false }
+
+        # --- Avançado ---
+        [pscustomobject]@{ Cat='Avançado'; Titulo='Configurações de GPO e registro';   Func='Grant-GPORegistrySettings';   Desc='Aplica configurações de GPO pelo registro (Edge, Chrome, busca de drivers e outras).'; Destr=$false }
+        [pscustomobject]@{ Cat='Avançado'; Titulo='Desativar UAC';                    Func='Disable-UAC';                 Desc='Desativa o Controle de Conta de Usuário (UAC).'; Destr=$false }
+        [pscustomobject]@{ Cat='Avançado'; Titulo='Tweaks de Painel de Controle';     Func='Grant-ControlPanelTweaks';    Desc='Registro: mostra extensões de arquivo e arquivos ocultos do sistema, desativa "sacudir para minimizar", itens recentes e frequentes e a animação de minimizar. Garante o acesso ao Painel de Controle, ao menu de contexto, à Área de Trabalho e ao Localizar.'; Destr=$false }
+        [pscustomobject]@{ Cat='Avançado'; Titulo='Tweaks de privacidade';            Func='Grant-PrivacyTweaks';         Desc='Equivale a Privacidade consolidada (Set-PrivacyBaseline): dezenas de chaves de registro de privacidade. Mantém o UAC ativado. Mantida por compatibilidade.'; Destr=$false }
+        [pscustomobject]@{ Cat='Avançado'; Titulo='Tweaks extras';                    Func='Grant-ExtraTweaks';           Desc='Registro: desativa telemetria do Edge e do Office, SysMain, SmartScreen, Game DVR, hibernação rápida, reinício automático após tela azul, serviços de Fax, RAS e discagem, indexação (WSearch) e Relatório de Erros. ATENÇÃO: também APAGA a chave StartupApproved\Run (reseta os itens de inicialização gerenciados).'; Destr=$false }
+
+        # --- Rotinas ---
+        [pscustomobject]@{ Cat='Rotinas'; Titulo='Manutenção completa';               Func='Show-FullMaintenance';        Desc='Roda em sequência: aplicativos padrão, impressoras de rede e otimização de rede, desativa SMBv1 e reforça macros do Office, remove bloatware, OneDrive, rotina completa de limpeza, tweaks de privacidade, painel de controle e extras, desativa Cortana e termina com SFC e DISM. Não agenda CHKDSK (exige reinício).'; Destr=$true }
+        [pscustomobject]@{ Cat='Rotinas'; Titulo='Rotina Colégio (completa)';         Func='Invoke-Colegio';              Desc='Pré-checagem (administrador, espaço, bateria, internet, reinício pendente) e depois as etapas, nesta ordem: ponto de restauração e backup do registro, atualizações críticas, remoções (OneDrive, bloatware, Recall), privacidade e segurança, ajustes de desempenho e, por último, a limpeza. Desatendida por padrão; Wi-Fi, apps e personalização são opcionais. Termina com a tabela de resultado por etapa e o caminho do log. Nunca reinicia sozinha. Fora da rotina: DNS Google/Cloudflare, tweaks extras e macros do Office.'; Cartao='Completa'; Destr=$true; Params=@(
+                                            @{ Nome='Wifi'; Rotulo='Cadastrar o Wi-Fi VemProMundo - Adm (abre janela de senha)'; Tipo='switch'; Default=$false }
+                                            @{ Nome='Apps'; Rotulo='Instalar aplicativos no fim (abre o seletor de apps)'; Tipo='switch'; Default=$false }
+                                            @{ Nome='Personalizacao'; Rotulo='Incluir personalização (menu clássico, tema escuro, sudo, relógio com segundos)'; Tipo='switch'; Default=$false }
+                                            @{ Nome='IgnorarPreChecagem'; Rotulo='Ignorar a pré-checagem (não recomendado)'; Tipo='switch'; Default=$false }
+                                          ) }
+        [pscustomobject]@{ Cat='Rotinas'; Titulo='Rotina Colégio: ver as etapas';     Func='Show-ColegioEtapas';          Desc='Mostra, sem executar nada, as etapas que a Rotina Colégio rodaria, na ordem. É a mesma lista que a rotina usa.'; Destr=$false; Params=@(
+                                            @{ Nome='Wifi'; Rotulo='Incluir o Wi-Fi'; Tipo='switch'; Default=$false }
+                                            @{ Nome='Apps'; Rotulo='Incluir a instalação de aplicativos'; Tipo='switch'; Default=$false }
+                                            @{ Nome='Personalizacao'; Rotulo='Incluir personalização'; Tipo='switch'; Default=$false }
+                                          ) }
+
+        # --- Ferramentas ---
+        [pscustomobject]@{ Cat='Ferramentas'; Titulo='Converter vídeos iVMS-4200 (HEVC para MP4)'; Func='Convert-IvmsCctvVideos'; Desc='Converte vídeos exportados do iVMS-4200 (H.265, com proporção errada) para MP4 compatível, via ffmpeg: remuxa o vídeo sem recodificar, corrige a proporção, recodifica o áudio para AAC e ativa o faststart. Salva com o mesmo nome do arquivo de origem e não sobrescreve por padrão. Requer ffmpeg no PATH.'; Destr=$false; Params=@(
+                                            @{ Nome='SourceFiles'; Rotulo='Vídeo(s) de origem (.mp4 do iVMS-4200)'; Tipo='files'; Default=''; Exemplo='Clique no botão para escolher um ou mais arquivos (pode clicar de novo para somar).'; Arquivo=$true }
+                                            @{ Nome='DestFolder'; Rotulo='Pasta de destino'; Tipo='text'; Default=''; Exemplo='Ex.: C:\Videos\Convertidos'; Pasta=$true }
+                                            @{ Nome='SobrescreverExistente'; Rotulo='Sobrescrever se já existir arquivo com o mesmo nome no destino'; Tipo='switch'; Default=$false }
+                                          ) }
+        [pscustomobject]@{ Cat='Ferramentas'; Titulo='Comprimir vídeos (WhatsApp e e-mail)'; Func='Compress-Videos'; Desc='Reduz o tamanho de vídeos (MP4, MKV, AVI, MOV...) via ffmpeg, salvando como "nome_comprimido.mp4"; o ORIGINAL nunca é alterado nem apagado. Perfil Leve (qualidade alta, até 1080p), Médio (equilíbrio, até 720p) ou Forte (bem menor, até 480p). Se preencher "Tamanho máximo (MB)", o script calcula o bitrate pela duração para ficar nesse tamanho e o perfil é ignorado. Se o resultado não ficar menor que o original, é descartado. Requer ffmpeg no PATH (winget install Gyan.FFmpeg).'; Destr=$false; Params=@(
+                                            @{ Nome='SourceFiles'; Rotulo='Vídeo(s) de origem'; Tipo='files'; Default=''; Exemplo='Clique no botão para escolher um ou mais arquivos (pode clicar de novo para somar).'; Arquivo=$true }
+                                            @{ Nome='DestFolder'; Rotulo='Pasta de destino (vazio = mesma pasta do vídeo)'; Tipo='text'; Default=''; Exemplo='Ex.: C:\Videos\Menores'; Pasta=$true }
+                                            @{ Nome='Perfil'; Rotulo='Perfil de compressão'; Tipo='choice'; Default='Medio'; Opcoes=@('Leve','Medio','Forte') }
+                                            @{ Nome='TamanhoAlvoMB'; Rotulo='Tamanho máximo por vídeo, em MB (opcional; vazio = usa o perfil)'; Tipo='text'; Default=''; Exemplo='Ex.: 15 (o script calcula pela duração; fica próximo, com margem de 8%)' }
+                                            @{ Nome='SobrescreverExistente'; Rotulo='Sobrescrever se já existir o arquivo "_comprimido" no destino'; Tipo='switch'; Default=$false }
+                                          ) }
+        [pscustomobject]@{ Cat='Ferramentas'; Titulo='Organizar fotos e vídeos (CamFix)'; Func='Invoke-CamFix'; Desc='Porta do script pessoal CamFix. rename: renomeia fotos e vídeos pela data EXIF (requer exiftool no PATH). clean: remove espaços duplicados no nome. emptyfolders: remove pastas vazias (sempre recursivo). dedupe-suffix: MOVE (não apaga) arquivos "nome 2.ext" que já têm um "nome.ext" para a subpasta _DUPLICADOS_PADRAO, para revisão.'; Destr=$true; Params=@(
+                                            @{ Nome='Command'; Rotulo='O que fazer'; Tipo='choice'; Default='rename'; Opcoes=@('clean','dedupe-suffix','emptyfolders','rename') }
+                                            @{ Nome='Path'; Rotulo='Pasta-raiz'; Tipo='text'; Default=''; Exemplo='Ex.: D:\Fotos\Viagem'; Pasta=$true }
+                                            @{ Nome='Recurse'; Rotulo='Incluir subpastas (emptyfolders já é sempre recursivo)'; Tipo='switch'; Default=$false }
+                                            @{ Nome='IncludeVideos'; Rotulo='(só rename) Também renomear vídeos pela data EXIF'; Tipo='switch'; Default=$false }
+                                            @{ Nome='AllFiles'; Rotulo='(só rename) Renomear qualquer arquivo, não só fotos e vídeos conhecidos'; Tipo='switch'; Default=$false }
+                                          ) }
+    )
+
+    # Normaliza: toda ação tem Params e Cartao (vazios quando não se aplicam).
+    foreach ($acao in $acoes) {
+        if ($acao.PSObject.Properties.Name -notcontains 'Params') { Add-Member -InputObject $acao -NotePropertyName Params -NotePropertyValue @() }
+        if ($acao.PSObject.Properties.Name -notcontains 'Cartao') { Add-Member -InputObject $acao -NotePropertyName Cartao -NotePropertyValue $null }
+    }
+    return $acoes
 }
 
 # Abre a interface grafica (WPF). Carrega Gui.ps1 do lado do script; se nao existir
