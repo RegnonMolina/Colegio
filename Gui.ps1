@@ -19,8 +19,8 @@
 #  - Nenhum Read-Host dentro do GUI: no runspace de fundo, Read-Host é substituído por
 #    Read-GuiHost (janela de texto; senha em janela mascarada, nunca gravada; perguntas
 #    (s/n) viram Sim/Não).
-#  - Simular (WhatIf) sempre visível e marcado por padrão em ações destrutivas. Antes de
-#    executar uma ação destrutiva, resumo do que vai acontecer e pedido de confirmação.
+#  - Antes de executar uma ação destrutiva, resumo do que vai acontecer e pedido de
+#    confirmação. As ações sempre rodam de verdade (sem modo de simulação na GUI).
 #  - Log ao vivo com filtro por nível (aviso, erro, info, sucesso, todos) e exportação
 #    em .txt. Cópia do log para a área de transferência.
 #  - Atalhos: Ctrl+F foca a busca; Enter executa a ação selecionada (fora de campos de
@@ -31,7 +31,7 @@
 #  - Todo manipulador de evento (Click, SelectionChanged, TextChanged, etc.) tem
 #    try/catch com Show-GuiHandlerError.
 #  - Parâmetros por ação com campos dinâmicos (pastas, arquivos, senha mascarada),
-#    argumentos extras, presets por ação (sem senha), comando equivalente e janela que
+#    argumentos extras, comando equivalente e janela que
 #    lembra tamanho, posição e última ação.
 # ============================================================================
 
@@ -120,7 +120,6 @@ function Get-GuiPrefs {
         AutoScrollLog=$true
         OcultarDestrutivas=$false
         CategoriasOcultas=@()       # nomes de categorias ocultas da lista de ações
-        Presets=@()                 # { Func; Nome; Splat (sem senhas); Extra; Simular }
         JanelaLargura=$null
         JanelaAltura=$null
         JanelaX=$null
@@ -142,13 +141,11 @@ function Get-GuiPrefs {
     if ($padrao.Tema -eq 'Petroleo' -or $padrao.Tema -eq 'Petróleo (CMS)') { $padrao.Tema = 'Claro' }
     # ConvertFrom-Json devolve o item sozinho quando o array tinha 1 elemento: normaliza.
     $padrao.CategoriasOcultas = if ($null -eq $padrao.CategoriasOcultas) { @() } else { @($padrao.CategoriasOcultas) }
-    $padrao.Presets           = if ($null -eq $padrao.Presets)           { @() } else { @($padrao.Presets) }
     return $padrao
 }
 
 function Save-GuiPrefs {
     param($Prefs)
-    # -Depth maior: Presets tem Splat aninhado; o padrão (2) truncaria esses níveis.
     try { $Prefs | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Get-GuiPrefsPath) -Encoding UTF8 } catch { }
 }
 
@@ -514,17 +511,14 @@ $script:GuiXaml = @'
       <WrapPanel x:Name="PnlCards"/>
     </StackPanel>
 
-    <!-- 2: busca + simular -->
+    <!-- 2: busca + atalhos -->
     <Grid Grid.Row="2" Margin="0,6,0,12">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="Auto"/>
-        <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
       <TextBox x:Name="TxtBusca" Height="36" ToolTip="Buscar ação (Ctrl+F)"/>
-      <CheckBox x:Name="ChkWhatIf" Grid.Column="1" Content="Simular (WhatIf)" Margin="16,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold"
-                ToolTip="Mostra o que seria feito, sem alterar o computador. Marcado por padrão em ações destrutivas."/>
-      <TextBlock x:Name="TxtAtalhos" Grid.Column="2" Margin="16,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"
+      <TextBlock x:Name="TxtAtalhos" Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"
                  Text="Ctrl+F buscar  |  Enter executar  |  Esc fechar"/>
     </Grid>
 
@@ -597,20 +591,6 @@ $script:GuiXaml = @'
 
             <TextBlock x:Name="TxtParamsTitulo" Text="PARÂMETROS" Style="{DynamicResource RotuloCaps}" Visibility="Collapsed"/>
             <StackPanel x:Name="PnlParams"/>
-
-            <TextBlock Text="PRESETS SALVOS DESTA AÇÃO" Style="{DynamicResource RotuloCaps}"/>
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <ComboBox x:Name="CboPresets" Grid.Column="0"/>
-              <Button x:Name="BtnCarregarPreset" Grid.Column="1" Content="Carregar" Style="{DynamicResource BotaoSecundario}" Margin="6,0,0,0"/>
-            </Grid>
-            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-              <Button x:Name="BtnSalvarPreset" Content="Salvar preset" Style="{DynamicResource BotaoSecundario}"/>
-              <Button x:Name="BtnExcluirPreset" Content="Excluir preset" Style="{DynamicResource BotaoSecundario}" Margin="6,0,0,0"/>
-            </StackPanel>
 
             <TextBlock Text="ARGUMENTOS EXTRAS (AVANÇADO)" Style="{DynamicResource RotuloCaps}"/>
             <TextBox x:Name="TxtExtra" Height="30"/>
@@ -1051,7 +1031,7 @@ function Show-GuiHandlerError {
 
 # Prévia em texto do comando equivalente. Parâmetros de senha aparecem como <oculta>.
 function ConvertTo-GuiCommandPreview {
-    param([string]$FuncName, [hashtable]$Splat, [string[]]$Extra, [bool]$Simular, [string[]]$Senhas = @())
+    param([string]$FuncName, [hashtable]$Splat, [string[]]$Extra, [string[]]$Senhas = @())
     $escapar = { param($s) "'" + ([string]$s -replace "'", "''") + "'" }
     $partes = New-Object System.Collections.Generic.List[string]
     $partes.Add($FuncName)
@@ -1068,7 +1048,6 @@ function ConvertTo-GuiCommandPreview {
         }
     }
     if ($Extra -and $Extra.Count) { $partes.AddRange([string[]]$Extra) }
-    if ($Simular) { $partes.Add('-WhatIf') }
     return ($partes -join ' ')
 }
 
@@ -1205,12 +1184,13 @@ function New-GuiWorkerRunspace {
     return $rs
 }
 
-# Script executado no runspace de fundo. Define o tema para os diálogos e sempre
-# ajusta WhatIf nas duas direções (o runspace é reaproveitado entre execuções).
+# Script executado no runspace de fundo. Define o tema para os diálogos. A GUI não tem
+# modo de simulação: o worker roda sempre de verdade (MaintenanceColegio lê $global:WhatIf
+# em Test-ModoSimulacao; fixar em $false evita variável indefinida e valor residual).
 $global:GuiWorkerScript = {
-    param($FuncName, $Simular, $Splat, $Extra, $Tema)
-    $global:WhatIf = [bool]$Simular
-    $WhatIfPreference = [bool]$Simular
+    param($FuncName, $Splat, $Extra, $Tema)
+    $global:WhatIf = $false
+    $WhatIfPreference = $false
     $global:GuiTemaAtivo = $Tema
     # Resultado real da execução, lido pela janela: exceção e código de saída do último comando nativo.
     $global:LASTEXITCODE = 0
@@ -1293,7 +1273,6 @@ function Invoke-MaintenanceGuiWindow {
     $F = { param($n) $window.FindName($n) }
     $pnlCards   = & $F 'PnlCards'
     $txtBusca   = & $F 'TxtBusca'
-    $chkWhatIf  = & $F 'ChkWhatIf'
     $btnPers    = & $F 'BtnPersonalizar'
     $lstCat     = & $F 'LstCategorias'
     $lstAcoes   = & $F 'LstAcoes'
@@ -1305,10 +1284,6 @@ function Invoke-MaintenanceGuiWindow {
     $detAviso   = & $F 'TxtDetAviso'
     $paramsTit  = & $F 'TxtParamsTitulo'
     $pnlParams  = & $F 'PnlParams'
-    $cboPresets        = & $F 'CboPresets'
-    $btnCarregarPreset = & $F 'BtnCarregarPreset'
-    $btnSalvarPreset   = & $F 'BtnSalvarPreset'
-    $btnExcluirPreset  = & $F 'BtnExcluirPreset'
     $txtExtra   = & $F 'TxtExtra'
     $txtArgDica = & $F 'TxtArgDica'
     $btnExec    = & $F 'BtnExecutar'
@@ -1365,8 +1340,7 @@ function Invoke-MaintenanceGuiWindow {
         Linhas=(New-Object System.Collections.Generic.List[object]); RunInicio=0; FiltroNivel='todos'
         Selecao=$null; Acao=$null; ParamControls=@{}; TemaAtual=$tema; Prefs=$prefs
         # Fila de execução (ações marcadas, em sequência) e contadores do resultado geral
-        Fila=(New-Object System.Collections.Generic.List[object]); FilaIdx=0; FilaSimular=$false
-        FilaTotal=0; FilaOk=0; FilaErros=0; FilaAvisos=0; CronometroFila=$null
+        Fila=(New-Object System.Collections.Generic.List[object]); FilaIdx=0; FilaTotal=0; FilaOk=0; FilaErros=0; FilaAvisos=0; CronometroFila=$null
     }
     # Cartões de status: calculados uma vez por janela a partir do catálogo carregado acima.
     $st.Rotinas = Get-GuiRotinas -Catalogo $catalogo
@@ -1644,16 +1618,6 @@ function Invoke-MaintenanceGuiWindow {
         }
     }
 
-    # Presets salvos da ação selecionada
-    $AtualizarPresetsCombo = {
-        param($a)
-        $cboPresets.Items.Clear()
-        if (-not $a) { return }
-        $presetsDaAcao = @($st.Prefs.Presets | Where-Object { $_.Func -eq $a.Func })
-        foreach ($ps in ($presetsDaAcao | Sort-Object Nome)) { [void]$cboPresets.Items.Add($ps.Nome) }
-        if ($cboPresets.Items.Count) { $cboPresets.SelectedIndex = 0 }
-    }
-
     # Monta { Splat; Extra; Senhas } a partir dos controles. Senhas ficam só em memória.
     $MontarSplatExtra = {
         $splat = @{}
@@ -1704,11 +1668,8 @@ function Invoke-MaintenanceGuiWindow {
         $detDesc.Text = if ($a.Desc) { $a.Desc } else { 'Sem descrição disponível.' }
         $txtAcaoResumo.Text = if ($a.Desc) { "$($a.Titulo): $($a.Desc)" } else { "$($a.Titulo): sem descrição disponível." }
         $detAviso.Text = if ($a.Destr) { 'Ação destrutiva. Confira o resumo antes de executar.' } else { '' }
-        # Simular marcado por padrão em ações destrutivas (continua editável)
-        if ($a.Destr) { $chkWhatIf.IsChecked = $true }
         $txtExtra.Text = ''
         & $renderParams $a
-        & $AtualizarPresetsCombo $a
         $temParams = @($a.Params).Count -gt 0
         $txtArgDica.Text = if ($temParams) {
             'Use os campos acima (mais simples) ou digite parâmetros extras, se souber a sintaxe.'
@@ -1815,18 +1776,17 @@ function Invoke-MaintenanceGuiWindow {
         $a = $item.Acao
         $st.Acao = $a
         $n = $st.FilaIdx + 1
-        $modo = if ($st.FilaSimular) { ' (SIMULAÇÃO)' } else { '' }
-        $st.StatusBase = "Executando $n de $($st.Fila.Count): $($a.Titulo)$modo..."
+        $st.StatusBase = "Executando $n de $($st.Fila.Count): $($a.Titulo)..."
         $txtStatus.Text = $st.StatusBase
         $txtStatus.Foreground = $window.FindResource('Muted')
         & $marcarItem $a.Func 'exec' ([string]$st.TemaAtual.Func)
-        & $anexarLog ">>> $($a.Titulo) -> $($a.Func)$modo" 'info'
+        & $anexarLog ">>> $($a.Titulo) -> $($a.Func)" 'info'
         try {
             if (-not $st.Worker) { $st.Worker = New-GuiWorkerRunspace }
             $st.RunInicio = $st.Linhas.Count
             $st.PS = [powershell]::Create()
             $st.PS.Runspace = $st.Worker
-            [void]$st.PS.AddScript($global:GuiWorkerScript).AddArgument($a.Func).AddArgument($st.FilaSimular).AddArgument($item.Splat).AddArgument($item.Extra).AddArgument($st.TemaAtual)
+            [void]$st.PS.AddScript($global:GuiWorkerScript).AddArgument($a.Func).AddArgument($item.Splat).AddArgument($item.Extra).AddArgument($st.TemaAtual)
             $st.Handle = $st.PS.BeginInvoke()
             $st.Cronometro = [System.Diagnostics.Stopwatch]::StartNew()
         } catch {
@@ -1850,19 +1810,15 @@ function Invoke-MaintenanceGuiWindow {
         if ($st.Handle -or $st.Fila.Count -gt 0) { return }
         $fila = & $montarFila
         if ($fila.Count -eq 0) { $txtStatus.Text = 'Nada para executar. Marque ações na lista ou selecione uma.'; return }
-        $simular = [bool]$chkWhatIf.IsChecked
         $temDestrutiva = @($fila | Where-Object { $_.Acao.Destr }).Count -gt 0
         if ($temDestrutiva -and $st.Prefs.ConfirmarDestrutivas) {
             $linhas = @($fila | ForEach-Object { "- $($_.Acao.Titulo)  [$($_.Acao.Func)]" })
-            $modoTxt = if ($simular) { 'Modo: SIMULAÇÃO (nada será alterado).' } else { 'Modo: EXECUÇÃO REAL. As alterações serão feitas no computador.' }
-            $resumo = "Ações a executar em sequência ($($fila.Count)):`n" + ($linhas -join "`n") + "`n`n" + $modoTxt
-            $textoBtn = if ($simular) { 'Simular' } else { 'Executar' }
-            $ok = Show-GuiConfirmacao -Titulo 'Confirmar ações' -Texto $resumo -TextoBotao $textoBtn -Perigosa (-not $simular) -Tema $st.TemaAtual -Dono $window
+            $resumo = "Ações a executar em sequência ($($fila.Count)):`n" + ($linhas -join "`n") + "`n`nAs alterações serão feitas no computador."
+            $ok = Show-GuiConfirmacao -Titulo 'Confirmar ações' -Texto $resumo -TextoBotao 'Executar' -Perigosa $true -Tema $st.TemaAtual -Dono $window
             if (-not $ok) { $txtStatus.Text = 'Execução cancelada.'; return }
         }
         $st.Fila = $fila
         $st.FilaIdx = 0
-        $st.FilaSimular = $simular
         $st.FilaTotal = $fila.Count
         $st.FilaOk = 0; $st.FilaErros = 0; $st.FilaAvisos = 0
         $st.CronometroFila = [System.Diagnostics.Stopwatch]::StartNew()
@@ -1887,86 +1843,13 @@ function Invoke-MaintenanceGuiWindow {
         } catch { Show-GuiHandlerError -Contexto 'Abrir Personalizar' -ErroObj $_ }
     })
 
-    # Presets (sem senha: senhas nunca são gravadas em arquivo)
-    $btnCarregarPreset.Add_Click({ param($s, $e)
-        try {
-            $a = $st.Selecao
-            if (-not $a) { return }
-            $nomePreset = '' + $cboPresets.SelectedItem
-            if (-not $nomePreset) { return }
-            $preset = $st.Prefs.Presets | Where-Object { $_.Func -eq $a.Func -and $_.Nome -eq $nomePreset } | Select-Object -First 1
-            if (-not $preset) { return }
-            foreach ($nomeParam in $st.ParamControls.Keys) {
-                $pc = $st.ParamControls[$nomeParam]
-                if ($pc.AppObj) {
-                    $appsSalvos = @($preset.Splat.Apps)
-                    $pc.Ctrl.IsChecked = [bool]($appsSalvos | Where-Object { $_.Id -eq $pc.AppObj.Id })
-                    continue
-                }
-                $valor = $preset.Splat.$nomeParam
-                switch ($pc.Tipo) {
-                    'switch'   { $pc.Ctrl.IsChecked = [bool]$valor }
-                    'choice'   { if ($valor) { $pc.Ctrl.SelectedItem = [string]$valor } }
-                    'paths'    { $pc.Ctrl.Text = if ($valor) { (@($valor) -join ';') } else { '' } }
-                    'files'    { $pc.Ctrl.Text = if ($valor) { (@($valor) -join ';') } else { '' } }
-                    'password' { }
-                    default    { $pc.Ctrl.Text = [string]$valor }
-                }
-            }
-            $txtExtra.Text = [string]$preset.Extra
-            $chkWhatIf.IsChecked = [bool]$preset.Simular
-            $txtStatus.Text = "Preset '$nomePreset' carregado."
-        } catch { Show-GuiHandlerError -Contexto 'Carregar preset' -ErroObj $_ }
-    })
-
-    $btnSalvarPreset.Add_Click({ param($s, $e)
-        try {
-            $a = $st.Selecao
-            if (-not $a) { return }
-            $nome = Read-GuiEntrada -Prompt 'Nome do preset (ex.: "Fotos, só JPG"):' -Titulo 'Salvar preset' -Dono $window
-            $nome = ('' + $nome).Trim()
-            if (-not $nome) { return }
-            $montado = & $MontarSplatExtra
-            # Senhas não entram no preset (ficariam gravadas no gui-prefs.json)
-            $splatSemSenha = @{}
-            foreach ($k in $montado.Splat.Keys) { if ($montado.Senhas -notcontains $k) { $splatSemSenha[$k] = $montado.Splat[$k] } }
-            $jaExiste = $st.Prefs.Presets | Where-Object { $_.Func -eq $a.Func -and $_.Nome -eq $nome }
-            if ($jaExiste) {
-                $r = [System.Windows.MessageBox]::Show("Já existe um preset '$nome' para esta ação. Substituir?", 'Preset existente', 'YesNo', 'Question')
-                if ($r -ne 'Yes') { return }
-                $st.Prefs.Presets = @($st.Prefs.Presets | Where-Object { -not ($_.Func -eq $a.Func -and $_.Nome -eq $nome) })
-            }
-            $novoPreset = [pscustomobject]@{ Func=$a.Func; Nome=$nome; Splat=$splatSemSenha; Extra=($montado.Extra -join ' '); Simular=[bool]$chkWhatIf.IsChecked }
-            $st.Prefs.Presets = @($st.Prefs.Presets) + $novoPreset
-            Save-GuiPrefs -Prefs $st.Prefs
-            & $AtualizarPresetsCombo $a
-            $cboPresets.SelectedItem = $nome
-            $txtStatus.Text = "Preset '$nome' salvo."
-        } catch { Show-GuiHandlerError -Contexto 'Salvar preset' -ErroObj $_ }
-    })
-
-    $btnExcluirPreset.Add_Click({ param($s, $e)
-        try {
-            $a = $st.Selecao
-            if (-not $a) { return }
-            $nomePreset = '' + $cboPresets.SelectedItem
-            if (-not $nomePreset) { return }
-            $r = [System.Windows.MessageBox]::Show("Excluir o preset '$nomePreset'?", 'Confirmar exclusão', 'YesNo', 'Warning')
-            if ($r -ne 'Yes') { return }
-            $st.Prefs.Presets = @($st.Prefs.Presets | Where-Object { -not ($_.Func -eq $a.Func -and $_.Nome -eq $nomePreset) })
-            Save-GuiPrefs -Prefs $st.Prefs
-            & $AtualizarPresetsCombo $a
-            $txtStatus.Text = "Preset '$nomePreset' excluído."
-        } catch { Show-GuiHandlerError -Contexto 'Excluir preset' -ErroObj $_ }
-    })
-
     # Mostra o comando equivalente (senhas ocultas) sem executar nada
     $btnVerComando.Add_Click({ param($s, $e)
         try {
             $a = $st.Selecao
             if (-not $a) { return }
             $montado = & $MontarSplatExtra
-            $cmd = ConvertTo-GuiCommandPreview -FuncName $a.Func -Splat $montado.Splat -Extra $montado.Extra -Simular ([bool]$chkWhatIf.IsChecked) -Senhas $montado.Senhas
+            $cmd = ConvertTo-GuiCommandPreview -FuncName $a.Func -Splat $montado.Splat -Extra $montado.Extra -Senhas $montado.Senhas
             [System.Windows.MessageBox]::Show($cmd, 'Comando equivalente', 'OK', 'Information') | Out-Null
         } catch { Show-GuiHandlerError -Contexto 'Ver comando equivalente' -ErroObj $_ }
     })
@@ -2097,7 +1980,7 @@ function Invoke-MaintenanceGuiWindow {
             $niveis = @($seg | ForEach-Object { $_.Nivel })
             $resultado = Get-GuiResultadoExec -Niveis $niveis -FalhaTecnica $falha -CodigoSaida $codigoSaida
             $rotina = Get-GuiRotinaPorFunc -Func $st.Acao.Func -Rotinas $st.Rotinas
-            if (-not $st.FilaSimular -and $rotina) {
+            if ($rotina) {
                 Set-GuiRotinaStatus -Rotina $rotina -Resultado $resultado -Acao $st.Acao.Titulo
                 & $renderCards
             }
