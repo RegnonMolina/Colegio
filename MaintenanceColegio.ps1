@@ -2612,7 +2612,7 @@ function Remove-SystemBloatware {
     if ($PSCmdlet.ShouldProcess("bloatware do sistema", "remover")) {
         try {
             # --- SEÇÃO 1: Encerrar Processos de Bloatware (Lógica de Stop-BloatwareProcesses) ---
-            Safe-WriteProgress -Activity $activity -Status "Encerrando processos dispensáveis em segundo plano..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
+            Grant-WriteProgress -Activity $activity -Status "Encerrando processos dispensáveis em segundo plano..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
             Write-Log "Encerrando processos dispensáveis em segundo plano..." -Type Info
             $processesToStop = @(
                 "OneDrive",
@@ -2654,7 +2654,7 @@ function Remove-SystemBloatware {
 
             # --- SEÇÃO 2: Remover OneDrive (Lógica de Grant-RemoveOneDrive) ---
             if ($RemoveOneDrive) {
-                Safe-WriteProgress -Activity $activity -Status "Removendo OneDrive completamente..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
+                Grant-WriteProgress -Activity $activity -Status "Removendo OneDrive completamente..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
                 Write-Log "Iniciando remoção completa do OneDrive..." -Type Info
 
                 # Confirmação (chave real: ConfirmBeforeDestructive). Sem Read-Host: a GUI chama esta função.
@@ -2670,7 +2670,7 @@ function Remove-SystemBloatware {
                 $currentOnedriveStep = 1
 
                 # Desinstalando OneDrive via setup
-                Safe-WriteProgress -Activity $activity -Status "Desinstalando OneDrive via setup..." -PercentComplete (($currentOnedriveStep / $onedriveSubSteps) * 100)
+                Grant-WriteProgress -Activity $activity -Status "Desinstalando OneDrive via setup..." -PercentComplete (($currentOnedriveStep / $onedriveSubSteps) * 100)
                 Write-Log "Desinstalando OneDrive para todas as arquiteturas." -Type Info
                 $onedriveSetupPath_x64 = "$env:SystemRoot\SysWOW64\OneDriveSetup.exe"
                 $onedriveSetupPath_x86 = "$env:SystemRoot\System32\OneDriveSetup.exe"
@@ -2690,7 +2690,7 @@ function Remove-SystemBloatware {
                 $currentOnedriveStep++
 
                 # Removendo pastas de dados e vestígios
-                Safe-WriteProgress -Activity $activity -Status "Removendo pastas de dados e vestígios do OneDrive..." -PercentComplete (($currentOnedriveStep / $onedriveSubSteps) * 100)
+                Grant-WriteProgress -Activity $activity -Status "Removendo pastas de dados e vestígios do OneDrive..." -PercentComplete (($currentOnedriveStep / $onedriveSubSteps) * 100)
                 Write-Log "Removendo pastas de dados e vestígios do OneDrive." -Type Info
                 $userProfiles = Get-ChildItem -Path "$env:SystemDrive\Users" -Directory -ErrorAction SilentlyContinue
                 foreach ($profile in $userProfiles) {
@@ -2718,7 +2718,7 @@ function Remove-SystemBloatware {
                 $currentOnedriveStep++
 
                 # Limpando entradas de registro do OneDrive
-                Safe-WriteProgress -Activity $activity -Status "Limpando entradas de registro do OneDrive..." -PercentComplete (($currentOnedriveStep / $onedriveSubSteps) * 100)
+                Grant-WriteProgress -Activity $activity -Status "Limpando entradas de registro do OneDrive..." -PercentComplete (($currentOnedriveStep / $onedriveSubSteps) * 100)
                 Write-Log "Limpando registro do OneDrive e desativando início automático." -Type Info
                 $regPaths = @(
                     "HKLM:\SOFTWARE\Classes\CLSID\{018D5C66-4533-4307-9B53-2ad65C87B14B}", # OneDrive no painel de navegação
@@ -2754,69 +2754,62 @@ function Remove-SystemBloatware {
             $overallStep++
 
             # --- SEÇÃO 3: Remover AppX/UWP genéricos (Lógica de Remove-AppxBloatware, com Test-ShouldRemovePackage integrada) ---
-            Safe-WriteProgress -Activity $activity -Status "Processando remoção de AppX/UWP genéricos..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
+            Grant-WriteProgress -Activity $activity -Status "Processando remoção de AppX/UWP genéricos..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
             Write-Log "Iniciando remoção de bloatware AppX/UWP genéricos." -Type Info
 
             $appxSubSteps = 2
             $currentAppxSubStep = 1
 
             # Remover pacotes instalados para usuários existentes
-            Safe-WriteProgress -Activity $activity -Status "Removendo AppX/UWP genéricos para usuários..." -PercentComplete (($currentAppxSubStep / $appxSubSteps) * 50)
+            Grant-WriteProgress -Activity $activity -Status "Removendo AppX/UWP genéricos para usuários..." -PercentComplete (($currentAppxSubStep / $appxSubSteps) * 50)
             foreach ($appPattern in $AppxBloatwareToRemove) {
                 Write-Log "Processando AppX (Remove-AppxPackage): '$appPattern'" -Type Verbose
-                # Lógica de Test-ShouldRemovePackage integrada:
-                # Verifica se o pacote NÃO está na whitelist.
                 # A whitelist vale sobre o NOME de cada pacote encontrado (não sobre o padrão).
-                if ($true) {
-                    try {
-                        $packages = @(Get-AppxPackage -AllUsers -Name $appPattern -ErrorAction SilentlyContinue | Where-Object { -not (& $emWhitelist $_.Name) })
-                        if ($packages.Count -gt 0) {
-                            foreach ($pkg in $packages) {
-                                Write-Log "Removendo AppX $($pkg.Name) (Full Name: $($pkg.PackageFullName)) para todos os usuários..." -Type Info
-                                if (-not (Test-ModoSimulacao)) {
-                                    try { Remove-AppxPackage -Package $pkg.PackageFullName -AllUsers -ErrorAction Stop }
-                                    catch { Write-Log "Falha ao remover AppX $($pkg.Name): $($_.Exception.Message)" -Type Warning }
-                                }
+                try {
+                    $packages = @(Get-AppxPackage -AllUsers -Name $appPattern -ErrorAction SilentlyContinue | Where-Object { -not (& $emWhitelist $_.Name) })
+                    if ($packages.Count -gt 0) {
+                        foreach ($pkg in $packages) {
+                            Write-Log "Removendo AppX $($pkg.Name) (Full Name: $($pkg.PackageFullName)) para todos os usuários..." -Type Info
+                            if (-not (Test-ModoSimulacao)) {
+                                try { Remove-AppxPackage -Package $pkg.PackageFullName -AllUsers -ErrorAction Stop }
+                                catch { Write-Log "Falha ao remover AppX $($pkg.Name): $($_.Exception.Message)" -Type Warning }
                             }
-                        } else {
-                            Write-Log "Aplicativo AppX '$appPattern' não encontrado para remoção (Get-AppxPackage)." -Type Debug
                         }
-                    } catch {
-                        Write-Log "ERRO (Get/Remove-AppxPackage) para '$appPattern': $($_.Exception.Message)" -Type Error
+                    } else {
+                        Write-Log "Aplicativo AppX '$appPattern' não encontrado para remoção (Get-AppxPackage)." -Type Debug
                     }
+                } catch {
+                    Write-Log "ERRO (Get/Remove-AppxPackage) para '$appPattern': $($_.Exception.Message)" -Type Error
                 }
             }
             $currentAppxSubStep++
 
             # Remover provisionamento para novos usuários
-            Safe-WriteProgress -Activity $activity -Status "Removendo provisionamento de AppX/UWP genéricos..." -PercentComplete (($currentAppxSubStep / $appxSubSteps) * 50 + 50)
+            Grant-WriteProgress -Activity $activity -Status "Removendo provisionamento de AppX/UWP genéricos..." -PercentComplete (($currentAppxSubStep / $appxSubSteps) * 50 + 50)
             foreach ($appPattern in $AppxBloatwareToRemove) {
                 Write-Log "Processando provisionamento (Remove-AppxProvisionedPackage): '$appPattern'" -Type Verbose
-                # Lógica de Test-ShouldRemovePackage integrada para provisionamento
-                if ($true) {
-                    try {
-                        $provisioned = @(Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like $appPattern -and -not (& $emWhitelist $_.DisplayName) })
-                        if ($provisioned.Count -gt 0) {
-                            foreach ($prov in $provisioned) {
-                                Write-Log "Removendo provisionamento $($prov.DisplayName) (PackageName: $($prov.PackageName))..." -Type Info
-                                if (-not (Test-ModoSimulacao)) {
-                                    try { Remove-AppxProvisionedPackage -Online -PackageName $prov.PackageName -ErrorAction Stop | Out-Null }
-                                    catch { Write-Log "Falha ao remover provisionamento $($prov.DisplayName): $($_.Exception.Message)" -Type Warning }
-                                }
+                try {
+                    $provisioned = @(Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like $appPattern -and -not (& $emWhitelist $_.DisplayName) })
+                    if ($provisioned.Count -gt 0) {
+                        foreach ($prov in $provisioned) {
+                            Write-Log "Removendo provisionamento $($prov.DisplayName) (PackageName: $($prov.PackageName))..." -Type Info
+                            if (-not (Test-ModoSimulacao)) {
+                                try { Remove-AppxProvisionedPackage -Online -PackageName $prov.PackageName -ErrorAction Stop | Out-Null }
+                                catch { Write-Log "Falha ao remover provisionamento $($prov.DisplayName): $($_.Exception.Message)" -Type Warning }
                             }
-                        } else {
-                            Write-Log "Provisionamento de AppX '$appPattern' não encontrado para remoção (Get-AppxProvisionedPackage)." -Type Debug
                         }
-                    } catch {
-                        Write-Log "ERRO (Get/Remove-AppxProvisionedPackage) para '$appPattern': $($_.Exception.Message)" -Type Error
+                    } else {
+                        Write-Log "Provisionamento de AppX '$appPattern' não encontrado para remoção (Get-AppxProvisionedPackage)." -Type Debug
                     }
+                } catch {
+                    Write-Log "ERRO (Get/Remove-AppxProvisionedPackage) para '$appPattern': $($_.Exception.Message)" -Type Error
                 }
             }
             Write-Log "Remoção de bloatware AppX/UWP genéricos concluída." -Type Success
             $overallStep++
 
             # --- SEÇÃO 4: Desinstalar Aplicativos Específicos e Desabilitar Recall ---
-            Safe-WriteProgress -Activity $activity -Status "Processando aplicativos específicos e Windows Recall..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
+            Grant-WriteProgress -Activity $activity -Status "Processando aplicativos específicos e Windows Recall..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
             Write-Log "Iniciando desinstalação de aplicativos específicos e desativação do Windows Recall." -Type Info
 
             # --- Desinstalação de aplicativos da lista $SpecificApplicationsToUninstall ---
@@ -2941,7 +2934,7 @@ function Remove-SystemBloatware {
 
             # --- SEÇÃO 5: Desativar/Remover Tarefas Agendadas (Lógica unificada de Disable-BloatwareScheduledTasks e Remove-ScheduledTasksAggressive) ---
             if ($RemoveScheduledTasks) {
-                Safe-WriteProgress -Activity $activity -Status "Desativando/Removendo tarefas agendadas de bloatware/telemetria..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
+                Grant-WriteProgress -Activity $activity -Status "Desativando/Removendo tarefas agendadas de bloatware/telemetria..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
                 Write-Log "Removendo tarefas agendadas de bloatware/telemetria (modo agressivo)..." -Type Info
                 $tasksToManage = @(
                     "\Microsoft\Windows\Application Experience\ProgramDataUpdater",
@@ -2996,7 +2989,7 @@ function Remove-SystemBloatware {
 
             # --- SEÇÃO 6: Remover Pins do Menu Iniciar e Barra de Tarefas (Lógica de Remove-StartAndTaskbarPins) ---
             if ($RemoveStartAndTaskbarPins) {
-                Safe-WriteProgress -Activity $activity -Status "Removendo pins do Menu Iniciar e Barra de Tarefas..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
+                Grant-WriteProgress -Activity $activity -Status "Removendo pins do Menu Iniciar e Barra de Tarefas..." -PercentComplete (($overallStep / $totalOverallSteps) * 100)
                 Write-Log "Removendo pins do Menu Iniciar e Barra de Tarefas..." -Type Info
                 $startLayout = "$env:LOCALAPPDATA\Microsoft\Windows\Shell\LayoutModification.xml"
                 if (Test-Path $startLayout) {
@@ -3019,7 +3012,7 @@ function Remove-SystemBloatware {
             Write-Log "ERRO GERAL crítico durante a remoção de bloatware do sistema: $($_.Exception.Message)" -Type Error
             Write-Log "Detalhes do Erro: $($_.Exception.ToString())" -Type Error
         } finally {
-            Safe-WriteProgress -Activity $activity -Status "Concluído" -PercentComplete 100
+            Grant-WriteProgress -Activity $activity -Status "Concluído" -PercentComplete 100
         }
     }
 }
@@ -3185,7 +3178,7 @@ function Show-AppInstallPicker {
 function Install-Applications {
     [CmdletBinding(SupportsShouldProcess=$true)]
     param(
-        # NOVO: lista opcional de apps pra instalar (cada item com Name/Id), vinda do
+        # Lista opcional de apps pra instalar (cada item com Name/Id), vinda do
         # seletor com checkbox (Show-AppInstallPicker). Sem isso, mantém o comportamento
         # original: carrega Apps.json (se existir) ou a lista embutida padrão, e instala tudo.
         [object[]]$Apps = $null
@@ -3207,7 +3200,7 @@ function Install-Applications {
                 $apps = @($Apps)
                 Write-Log "Lista de apps recebida via parâmetro -Apps ($($apps.Count) app(s) selecionado(s))." -Type Info
             } else {
-                # #13: lista de apps externalizável — usa Apps.json ao lado do script se existir,
+                # Lista de apps externalizável: usa Apps.json ao lado do script se existir,
                 # senão cai no padrão embutido (Get-ScriptSupremoAppsList).
                 $apps = Get-ScriptSupremoAppsList
             }
