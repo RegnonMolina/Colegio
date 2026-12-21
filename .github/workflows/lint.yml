@@ -33,6 +33,14 @@ jobs:
           Set-PSRepository PSGallery -InstallationPolicy Trusted
           Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
 
+      - name: Paleta - verde-petroleo nao volta como cor de marca
+        shell: pwsh
+        run: |
+          # Paleta de 2026-12-21 (Grafite, Branco Polar, Esmeralda). Linhas de comentario sao ignoradas.
+          $achados = Select-String -Path 'Gui.ps1' -Pattern '0f5c56|4fb3a9' | Where-Object { $_.Line.TrimStart() -notmatch '^#' }
+          if ($achados) { $achados | ForEach-Object { Write-Host "$($_.LineNumber): $($_.Line.Trim())" }; Write-Error 'Verde-petroleo antigo encontrado em Gui.ps1.'; exit 1 }
+          Write-Host 'OK: paleta sem verde-petroleo.'
+
       - name: PSScriptAnalyzer (falha só em erros de severidade Error)
         shell: pwsh
         run: |

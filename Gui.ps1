@@ -27,7 +27,7 @@
 #    texto); Ctrl+Enter executa de qualquer lugar; Esc fecha.
 #  - Temas: Automático (segue o Windows), Claro, Escuro e Alto contraste. Cores em um
 #    único lugar ($global:GuiTemas), derivado dos tokens do padrão visual v2 (bloco
-#    TOKENS:START/END abaixo). Cor principal verde-petróleo #0f5c56 (claro) e #4fb3a9 (escuro).
+#    TOKENS:START/END abaixo). Paleta 2026-12-21: Branco Polar #edf0ee (claro), Grafite #1c1f22 (escuro), destaque Verde Esmeralda #10b26c.
 #  - Todo manipulador de evento (Click, SelectionChanged, TextChanged, etc.) tem
 #    try/catch com Show-GuiHandlerError.
 #  - Parâmetros por ação com campos dinâmicos (pastas, arquivos, senha mascarada),
@@ -56,17 +56,17 @@ $global:GuiTokensV2 = @{
     Versao = '2.0.0'
     Fonte  = 'Google Sans, Segoe UI'
     Claro = @{
-        Paper = '#f3f5f2'; Surface = '#ffffff'; Surface2 = '#e8ece8'
-        Ink = '#16211f'; Ink2 = '#44534f'; Line = '#d3dbd6'; LineCtl = '#7d8c86'
-        Accent = '#0f5c56'; AccentStrong = '#0a4642'; AccentSoft = '#dceae7'; OnAccent = '#ffffff'
+        Paper = '#edf0ee'; Surface = '#ffffff'; Surface2 = '#e3e7e5'
+        Ink = '#1c1f22'; Ink2 = '#4a5250'; Line = '#d3d9d6'; LineCtl = '#7a8480'
+        Accent = '#10b26c'; AccentStrong = '#0e9a5e'; AccentSoft = '#d6f0e3'; OnAccent = '#1c1f22'
         Good = '#2c7341'; GoodSoft = '#e2f1e6'; Attn = '#855400'; AttnSoft = '#f8ecd2'
         Crit = '#b3261e'; CritSoft = '#fbe4e1'; Info = '#2b568c'; InfoSoft = '#e3ecf7'
         OnCrit = '#ffffff'; Sombra = $true
     }
     Escuro = @{
-        Paper = '#141b1a'; Surface = '#1b2422'; Surface2 = '#232e2b'
-        Ink = '#e9efec'; Ink2 = '#b4c2bd'; Line = '#2c3835'; LineCtl = '#5f766e'
-        Accent = '#4fb3a9'; AccentStrong = '#7ecec4'; AccentSoft = '#1e3532'; OnAccent = '#07201c'
+        Paper = '#1c1f22'; Surface = '#24282c'; Surface2 = '#2c3136'
+        Ink = '#edf0ee'; Ink2 = '#a9b1ae'; Line = '#343a3f'; LineCtl = '#6b7570'
+        Accent = '#10b26c'; AccentStrong = '#3dcb8b'; AccentSoft = '#1f3b2f'; OnAccent = '#1c1f22'
         Good = '#6fcf8a'; GoodSoft = '#1c3326'; Attn = '#e3b54f'; AttnSoft = '#35290f'
         Crit = '#f08a80'; CritSoft = '#3a1f1c'; Info = '#8db6e8'; InfoSoft = '#1d2c42'
         OnCrit = '#2a0a08'; Sombra = $false
@@ -220,7 +220,7 @@ function Get-GuiResultadoExec {
 # Ícone da janela (gerado uma vez e cacheado em %APPDATA%\ScriptSupremo)
 # ----------------------------------------------------------------------------
 function Get-GuiAppIconPath {
-    param($AccentHex = '#0f5c56')
+    param($AccentHex = '#10b26c')
     try {
         $caminho = Join-Path (Get-GuiPastaDados) 'app-icon.png'
         if (Test-Path -LiteralPath $caminho) { return $caminho }
@@ -248,7 +248,7 @@ function Get-GuiAppIconPath {
             $fmt.Alignment = [System.Drawing.StringAlignment]::Center
             $fmt.LineAlignment = [System.Drawing.StringAlignment]::Center
             $rect = New-Object System.Drawing.RectangleF(0, 0, $tam, $tam)
-            $g.DrawString('SS', $fonte, [System.Drawing.Brushes]::White, $rect, $fmt)
+            $g.DrawString('SS', $fonte, [System.Drawing.Brushes]::Black, $rect, $fmt)
         } finally { $g.Dispose() }
 
         $bmp.Save($caminho, [System.Drawing.Imaging.ImageFormat]::Png)
