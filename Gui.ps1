@@ -1066,37 +1066,6 @@ function ConvertTo-GuiCommandPreview {
     return ($partes -join ' ')
 }
 
-# Resumo legível do que a ação destrutiva vai fazer (mostrado antes da confirmação).
-function ConvertTo-GuiResumoExec {
-    param($Acao, [hashtable]$Splat, [string[]]$Extra, [string[]]$Senhas = @(), [bool]$Simular)
-    $l = New-Object System.Collections.Generic.List[string]
-    $l.Add("Ação: $($Acao.Titulo)")
-    $l.Add("Função: $($Acao.Func)")
-    $l.Add('')
-    $l.Add('O que vai acontecer:')
-    $l.Add($(if ($Acao.Desc) { [string]$Acao.Desc } else { 'Sem descrição disponível.' }))
-    $l.Add('')
-    if ($Splat.Count -gt 0) {
-        $l.Add('Parâmetros:')
-        foreach ($k in $Splat.Keys) {
-            $v = $Splat[$k]
-            if ($Senhas -contains $k) { $txt = '(senha informada, oculta)' }
-            elseif ($v -is [bool]) { $txt = $(if ($v) { 'sim' } else { 'não' }) }
-            elseif ($v -is [array]) { $txt = (@($v | ForEach-Object { if ($_.Nome) { $_.Nome } else { [string]$_ } })) -join ', ' }
-            else { $txt = [string]$v }
-            $l.Add("  - ${k}: $txt")
-        }
-        $l.Add('')
-    }
-    if ($Extra -and $Extra.Count) { $l.Add("Argumentos extras: $($Extra -join ' ')"); $l.Add('') }
-    if ($Simular) {
-        $l.Add('MODO SIMULAÇÃO: nada será alterado. O log mostra o que seria feito.')
-    } else {
-        $l.Add('ATENÇÃO: execução REAL. Esta ação altera o computador e pode não ser reversível.')
-    }
-    return ($l -join "`r`n")
-}
-
 # ----------------------------------------------------------------------------
 # Janela de preferências (modal). Devolve $true se salvou.
 # ----------------------------------------------------------------------------

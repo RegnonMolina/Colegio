@@ -78,8 +78,6 @@ Write-Host "--------------------------------------------------------------------
 # Configurações globais do PowerShell
 # ConfirmPreference fica no padrão do PowerShell: 'None' desligaria todas as confirmações e anularia o
 # ShouldProcess das funções de remoção (ConfirmImpact='High').
-# >>> Para rodar 100% silencioso de novo (como era antes), descomente a linha abaixo:
-# $global:ConfirmPreference = 'None'
 $global:ProgressPreference = 'Continue'
 $global:ErrorActionPreference = 'Continue'
 $global:WarningPreference = 'Continue'
@@ -114,14 +112,6 @@ $ScriptConfig = @{
     Version = "2.4.0"
     LogFilePath = Get-SupremoLogPath
     ConfirmBeforeDestructive = $true
-    Cleanup = @{
-        CleanTemporaryFiles = $true
-        CleanWUCache = $true
-        OptimizeVolumes = $true
-        PerformDeepSystemCleanup = $true
-        ClearDNSCache = $true
-        DisableMemoryDumps = $true
-    }
     PrivacyTweaks = @{
         DisableTelemetry = $true
         DisableDiagnosticData = $true
@@ -136,15 +126,6 @@ $ScriptConfig = @{
         DisableWidgets = $true
         DisableNewsAndInterests = $true
         DisableWifiSense = $true
-    }
-    GPORegistrySettings = @{
-        EnableUpdateManagement = $true
-        DisableAutoReboot = $true
-        SetScheduledUpdateTime = $true
-        DisableDriverUpdates = $true
-        ConfigureEdge = $true
-        ConfigureChrome = $true
-        DisableWindowsTips = $true
     }
     UITweaks = @{
         EnableDarkMode = $true
@@ -276,39 +257,8 @@ function Write-Log {
 
 # --- Funções Auxiliares de Interação ---
 
-function Suspend-Script {
-    Write-Log "Pressione ENTER para continuar..." -Type Info
-    do {
-        $key = [System.Console]::ReadKey($true)
-    } until ($key.Key -eq 'Enter')
-}
-
 function Show-SuccessMessage {
     Write-Log "✅ Tarefa concluída com sucesso!" -Type Success
-}
-
-function Test-RequiredFunctions {
-    param (
-        [string[]]$FunctionList
-    )
-    Write-Log "🔎 Verificando funções exigidas pelo script..." -Type Info
-    $allGood = $true
-
-    foreach ($func in $FunctionList) {
-        if (Get-Command $func -ErrorAction SilentlyContinue) {
-            Write-Log "✅ $func" -Type Success
-        } else {
-            Write-Log "❌ $func (não encontrada)" -Type Error
-            $allGood = $false
-        }
-    }
-
-    if (-not $allGood) {
-        Write-Log "`n❗ Algumas funções estão faltando. O script pode falhar!" -Type Warning 
-        # throw "Funções ausentes detectadas. Corrija antes de continuar."
-    } else {
-        Write-Log "`n✔️ Todas as funções estão disponíveis. Continuando execução..." -Type Info 
-    }
 }
 
 function Update-SystemErrorMessage {
@@ -451,7 +401,6 @@ function Invoke-NetworkUtilities {
     Show-SuccessMessage
 }
 
-# IMPLEMENTAÇÃO (antes era função-fantasma, chamada em Show-AppsMenu 'Z' mas nunca definida).
 # Orquestrador da categoria "Instalação e Ferramentas", no mesmo padrão dos demais Invoke-*.
 function Invoke-AppsAndTools {
     Write-Log "Iniciando o orquestrador de Instalação e Ferramentas..." -Type Info
@@ -2100,7 +2049,7 @@ function Clear-DeepSystemCleanup {
     $totalSteps = 2
     if ($PSCmdlet.ShouldProcess("limpeza profunda do sistema", "executar")) {
         try {
-            # REMOVIDO: A limpeza do cache de update já é tratada por Clear-WUCache. Não duplicar aqui.
+            # O cache do Windows Update é limpo por Clear-WUCache; não duplicar aqui.
             Grant-WriteProgress -Activity $activity -Status "Removendo arquivos de log antigos e não essenciais..." -PercentComplete (($currentStep / $totalSteps) * 100)
             Write-Log "Removendo arquivos de log antigos e não essenciais (ex: logs de INF, CBS) - isso pode demorar um pouco..." -Type Info # Aviso adicional
             $logPaths = @(
@@ -2207,7 +2156,6 @@ function Clear-PrintSpooler {
                 Get-ChildItem -Path "$env:SystemRoot\System32\spool\PRINTERS\*" -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
                     try {
                         Remove-Item $_.FullName -Force -ErrorAction Stop
-                        # Write-Log "Removido: $($_.FullName)" -Type Debug # Habilitar para depuração detalhada
                     } catch {
                         Write-Log "AVISO: Não foi possível remover '$($_.FullName)': $($_.Exception.Message)" -Type Warning
                     }
@@ -2264,7 +2212,6 @@ function Clear-Prefetch {
                     Get-ChildItem -Path "$prefetchPath\*" -File -Exclude "Layout.ini" -ErrorAction SilentlyContinue | ForEach-Object {
                         try {
                             Remove-Item $_.FullName -Force -ErrorAction Stop
-                            # Write-Log "Removido: $($_.FullName)" -Type Debug # Habilitar para depuração detalhada
                         } catch {
                             Write-Log "AVISO: Não foi possível remover '$($_.FullName)': $($_.Exception.Message)" -Type Warning
                         }
@@ -2273,7 +2220,6 @@ function Clear-Prefetch {
                     Get-ChildItem -Path "$prefetchPath\*" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
                         try {
                             Remove-Item $_.FullName -Force -Recurse -ErrorAction Stop
-                            # Write-Log "Removida pasta: $($_.FullName)" -Type Debug # Habilitar para depuração detalhada
                         } catch {
                             Write-Log "AVISO: Não foi possível remover pasta '$($_.FullName)': $($_.Exception.Message)" -Type Warning
                         }
@@ -2447,9 +2393,7 @@ function Disable-WindowsRecall {
         uma funcionalidade de gravação de tela e atividades.
     #>
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Iniciando desativação do Windows Recall." -Type Info
     $activity = "Desativação do Windows Recall"
 
@@ -6479,36 +6423,6 @@ function Grant-GPORegistrySettings {
     }
 }
 
-function Show-PersonalizationMenu {
-    <#
-    .SYNOPSIS
-        Exibe um menu interativo para ajustes de aparência e personalização.
-    .DESCRIPTION
-        Este menu permite ao usuário escolher e aplicar várias configurações
-        visuais do Windows. As ações são executadas por funções auxiliares.
-        Esta função foi movida para o escopo global para melhor organização.
-    #>
-    do {
-        Clear-Host
-        Write-Host "`n[APARÊNCIA E PERSONALIZAÇÃO]" -ForegroundColor Cyan
-        Write-Host " A) Aplicar tema escuro"
-        Write-Host " B) Mostrar segundos no relógio da barra de tarefas"
-        Write-Host " C) Aplicar visual de performance"
-        Write-Host " D) Restaurar menu de contexto clássico (Windows 11)"
-        Write-Host " X) Voltar"
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Enable-DarkTheme } # Assumindo que Enable-DarkTheme será uma função separada
-            'B' { Enable-TaskbarSeconds } # Assumindo que Enable-TaskbarSeconds será uma função separada
-            'C' { Set-PerformanceTheme } # Já corrigida abaixo
-            'D' { Enable-ClassicContextMenu } # Assumindo que Enable-ClassicContextMenu será uma função separada
-            'X' { return }
-            default { Write-Host 'Opção inválida' -ForegroundColor Yellow; Start-Sleep -Seconds 1 }
-        }
-        Show-SuccessMessage
-    } while ($true)
-}
-
 function Grant-UITweaks {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param()  # usa a config global $ScriptConfig (antes um param [hashtable]$ScriptConfig sombreava o global e zerava a função quando chamada sem argumento)
@@ -7709,19 +7623,6 @@ catch {
 }
 #endregion
 
-# Funções de Controle do Menu (Podem ser simples chamadas de cmdlet)
-function Restart-ComputerConfirmation {
-    Write-Log "Reiniciando o computador em 5 segundos..." -Type Info
-    Start-Sleep -Seconds 5
-    Restart-Computer -Force -Confirm:$false
-}
-
-function Stop-ComputerConfirmation {
-    Write-Log "Desligando o computador em 5 segundos..." -Type Info
-    Start-Sleep -Seconds 5
-    Stop-Computer -Force -Confirm:$false
-}
-
 #region → MENUS
 
 function Show-FullMaintenance {
@@ -8113,172 +8014,9 @@ function Show-RestoreMenu {
         @{ Tecla = 'L'; Rotulo = 'Restaurar Registro a partir de Backup (pasta)'; Acao = { Restore-Registry-FromBackup } }
         @{ Tecla = 'M'; Rotulo = 'Restaurar TODOS os Padrões do Sistema (reverte tweaks)'; Acao = { Restore-SystemDefaults } }
         @{ Tecla = 'N'; Rotulo = 'Restaurar UAC padrão'; Acao = { Restore-DefaultUAC } }
-        # Preserva o comportamento antigo do "Restaurações" do menu principal (antes chamava Invoke-Undo direto).
         @{ Tecla = 'Z'; Rotulo = 'Desfazer Tudo (Rotina completa de Restauração)'; Cor = 'Green'; Acao = { Invoke-Undo } }
         @{ Tecla = 'X'; Rotulo = 'Voltar'; Cor = 'Red' }
     )
-}
-
-function Show-UtilitiesMenu {
-    do {
-        Clear-Host
-Write-Log "=============================================" -Type Info
-Write-Log "       MENU DE UTILITÁRIOS DO SISTEMA        " -Type Info
-Write-Log "=============================================" -Type Info
-        Write-Log "Exibindo menu de Utilitários do Sistema..." Blue
-
-Write-Log " A. Executar Todas as Tarefas de Otimização (Sequência)" -Type Success
-Write-Log " B. Gerenciar Bloatware"
-Write-Log " C. Limpeza e Otimização de Disco"
-Write-Log " D. Aplicar Otimizações de Desempenho e Privacidade"
-Write-Log " E. Desativar Cortana e Pesquisa Online"
-Write-Log "`n X. Voltar ao Menu Principal"
-Write-Log "=============================================" -Type Info
-
-        $key = Read-MenuKey
-        Write-Log "Opção escolhida no menu de Utilitários: $key" Blue
-
-        switch ($key) {
-            'A' {
-Write-Log "Executando: Todas as Tarefas de Otimização..." -Type Warning
-                Invoke-BloatwareReview
-
-                Remove-OneDrive-AndRestoreFolders
-                Invoke-Cleanup
-                
-                Grant-PrivacyTweaks
-                Grant-ControlPanelTweaks
-                Grant-ExtraTweaks
-                Disable-Cortana-AndSearch
-                Show-PersonalizationTweaksMenu # NOVO: CHAMA O MENU DE PERSONALIZAÇÃO COMPLETO
-Write-Log "Todas as Tarefas de Otimização Concluídas!" -Type Success
-                [Console]::ReadKey($true) | Out-Null
-            }
-            'B' {
-                do {
-                    Clear-Host
-Write-Log "=============================================" -Type Info
-Write-Log "       SUBMENU DE GERENCIAMENTO DE BLOATWARE        " -Type Info
-Write-Log "=============================================" -Type Info
-                    Write-Log "Exibindo submenu de Bloatware..." Blue
-
-Write-Log " A. Remover Bloatware (Todos em sequência)"
-Write-Log " B. Remover Aplicativos Pré-instalados (Bloatware)"
-Write-Log " C. Remover OneDrive e Restaurar Pastas"
-Write-Log "`n X. Voltar ao Menu Anterior"
-Write-Log "=============================================" -Type Info
-
-                    $subChoice = Read-MenuKey
-                    Write-Log "Opção escolhida no submenu de Bloatware: $subChoice" Blue
-
-                    switch ($subChoice) {
-                        'A' {
-Write-Log "Executando: Remover Bloatware (Todos em sequência)..." -Type Warning
-                            Invoke-BloatwareReview
-
-                            Remove-OneDrive-AndRestoreFolders
-Write-Log "Remoção de Bloatware Concluída!" -Type Success
-                            [Console]::ReadKey($true) | Out-Null
-                        }
-                        'B' { Invoke-BloatwareReview
-; Show-SuccessMessage }
-                        'C' { Remove-OneDrive-AndRestoreFolders; Show-SuccessMessage }
-                        'x' { return }
-                        'X' { return }
-                        default {
-Write-Log "`nOpção inválida! Pressione qualquer tecla para continuar." -Type Error
-                            [Console]::ReadKey($true) | Out-Null
-                        }
-                    }
-                } while ($true)
-            }
-            'C' {
-                do {
-                    Clear-Host
-Write-Log "=============================================" -Type Info
-Write-Log "      SUBMENU DE LIMPEZA E OTIMIZAÇÃO DE DISCO      " -Type Info
-Write-Log "=============================================" -Type Info
-                    Write-Log "Exibindo submenu de Limpeza e Otimização..." Blue
-
-Write-Log " A. Executar Todas as Tarefas de Limpeza e Otimização"
-Write-Log " B. Limpeza de Arquivos Temporários"
-Write-Log " C. Desfragmentar/Otimizar Drives"
-Write-Log "`n X. Voltar ao Menu Anterior"
-Write-Log "=============================================" -Type Info
-
-                    $subChoice = Read-MenuKey
-                    Write-Log "Opção escolhida no submenu de Limpeza: $subChoice" Blue
-
-                    switch ($subChoice) {
-                        'A' {
-Write-Log "Executando: Todas as Tarefas de Limpeza e Otimização..." -Type Warning
-                            Invoke-Cleanup
-                            
-Write-Log "Limpeza e Otimização Concluídas!" -Type Success
-                            [Console]::ReadKey($true) | Out-Null
-                        }
-                        'B' { Invoke-Cleanup; Show-SuccessMessage }
-                        'C' { ; Show-SuccessMessage }
-                        'x' { return }
-                        'X' { return }
-                        default {
-Write-Log "`nOpção inválida! Pressione qualquer tecla para continuar." -Type Error
-                            [Console]::ReadKey($true) | Out-Null
-                        }
-                    }
-                } while ($true)
-            }
-            'D' { # Otimizações de Desempenho e Privacidade
-                do {
-                    Clear-Host
-Write-Log "=============================================" -Type Info
-Write-Log "    SUBMENU DE OTIMIZAÇÕES DE DESEMPENHO E PRIVACIDADE    " -Type Info
-Write-Log "=============================================" -Type Info
-                    Write-Log "Exibindo submenu de Otimizações de Desempenho e Privacidade..." Blue
-
-Write-Log " A. Aplicar Todas as Otimizações de Desempenho e Privacidade"
-Write-Log " B. Aplicar Tweaks de Privacidade"
-Write-Log " C. Ajustar Painel de Controle e Explorer"
-Write-Log " D. Aplicar Tweaks Extras"
-Write-Log " E. Outros Ajustes e Personalização" -Type Success
-Write-Log "`n X. Voltar ao Menu Anterior"
-Write-Log "=============================================" -Type Info
-
-                    $subChoice = Read-MenuKey
-                    Write-Log "Opção escolhida no submenu de Desempenho e Privacidade: $subChoice" Blue
-
-                    switch ($subChoice) {
-                        'A' {
-Write-Log "Executando: Todas as Otimizações de Desempenho e Privacidade..." -Type Warning
-                            Grant-PrivacyTweaks
-                            Grant-ControlPanelTweaks
-                            Grant-ExtraTweaks
-                            Show-PersonalizationTweaksMenu # NOVO: CHAMA O MENU DE PERSONALIZAÇÃO COMPLETO
-Write-Log "Otimizações de Desempenho e Privacidade Concluídas!" -Type Success
-                            [Console]::ReadKey($true) | Out-Null
-                        }
-                        'B' { Grant-PrivacyTweaks; Show-SuccessMessage }
-                        'C' { Grant-ControlPanelTweaks; Show-SuccessMessage }
-                        'D' { Grant-ExtraTweaks; Show-SuccessMessage }
-                        'E' { Show-PersonalizationTweaksMenu }
-                        'x' { return }
-                        'X' { return }
-                        default {
-Write-Log "`nOpção inválida! Pressione qualquer tecla para continuar." -Type Error
-                            [Console]::ReadKey($true) | Out-Null
-                        }
-                    }
-                } while ($true)
-            }
-            'E' { Disable-Cortana-AndSearch; Show-SuccessMessage }
-            'x' { return }
-            'X' { return }
-            default {
-Write-Log "`nOpção inválida! Pressione qualquer tecla para continuar." -Type Error
-                [Console]::ReadKey($true) | Out-Null
-            }
-        }
-    } while ($true)
 }
 
 function Show-CleanupMenu {
@@ -8329,25 +8067,6 @@ function Show-SystemPerformanceMenu {
         @{ Tecla = 'Z'; Rotulo = 'Rotina Completa (Executa todas as opções relacionadas)'; Cor = 'Green'; Acao = { Invoke-Tweaks } }
         @{ Tecla = 'X'; Rotulo = 'Voltar ao menu anterior'; Cor = 'Red' }
     )
-}
-
-function Show-WindowsFeaturesMenu {
-    do {
-        Clear-Host
-        Write-Host "`n[RECURSOS DO WINDOWS]" -ForegroundColor Cyan
-        Write-Host " A) Remover Copilot"
-        Write-Host " B) Desativar Recall"
-        Write-Host " C) Aplicar plano de energia otimizado"
-        Write-Host " X) Voltar"
-        $key = [string]::Concat($Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown").Character).ToUpper()
-        switch ($key) {
-            'A' { Invoke-BloatwareReview}
-            'B' { Disable-WindowsRecall }
-            'C' { Set-OptimizedPowerPlan }
-            'X' { return }
-        }
-        Show-SuccessMessage
-    } while ($true)
 }
 
 # === MENU PRINCIPAL ===
@@ -8458,32 +8177,6 @@ function Grant-WriteProgress {
     # Em modo WhatIf não exibe Write-Progress para não poluir a saída de debug.
     if (-not $WhatIfPreference) {
         Write-Progress -Activity $Activity -Status $Status -PercentComplete $PercentComplete
-    }
-}
-
-# Alias de Grant-WriteProgress para as chamadas antigas (mesma lógica).
-function Safe-WriteProgress {
-    param(
-        [string]$Activity,
-        [string]$Status,
-        [int]$PercentComplete
-    )
-    Grant-WriteProgress -Activity $Activity -Status $Status -PercentComplete $PercentComplete
-}
-
-function Grant-TrackProgress {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory=$true)][string]$Activity,
-        [Parameter(Mandatory=$true)][int]$CurrentStep,
-        [Parameter(Mandatory=$true)][int]$TotalSteps
-    )
-    try {
-        $percent = [math]::Min(100, ([math]::Max(0, $CurrentStep) / $TotalSteps) * 100)
-        Grant-WriteProgress -Activity $Activity -Status "Etapa $CurrentStep de $TotalSteps" -PercentComplete $percent -ErrorAction Stop
-        Write-Log -Message "Progresso de '$Activity': $percent% (Etapa $CurrentStep/$TotalSteps)." -Type Debug
-    } catch {
-        Write-Log -Message "Erro ao atualizar progresso para '$Activity': $($_.Exception.Message)" -Type Warning
     }
 }
 

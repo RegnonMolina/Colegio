@@ -4,6 +4,11 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/).
 
 ## [Não lançado] - GUI repaginada
 
+### Refatoração interna sem mudança de comportamento
+- Registro único de ações (`Get-SupremoAcoes`), orquestradores como listas de etapas (`Get-SupremoSequencia`), menus de texto por `Show-MenuSupremo`, caminhos e níveis de log centralizados, texto do perfil em `Get-PerfilSupremoTexto`, runspaces da GUI por `New-GuiSessionState`.
+- Código morto removido (sem chamadores em nenhum dos dois arquivos, README ou workflow): `Suspend-Script`, `Test-RequiredFunctions`, `Show-PersonalizationMenu`, `Show-UtilitiesMenu`, `Show-WindowsFeaturesMenu`, `Restart-ComputerConfirmation`, `Stop-ComputerConfirmation`, `Grant-TrackProgress`, `Safe-WriteProgress`, `ConvertTo-GuiResumoExec` e as chaves `Cleanup` e `GPORegistrySettings` de `$ScriptConfig`. Parâmetros de linha de comando e funções do catálogo da GUI foram mantidos.
+- Menu de texto: o antigo submenu de utilitários (`Show-UtilitiesMenu`) já não era alcançável por nenhum menu.
+
 ### Preparar acesso remoto e TrustedHosts (porte do PWS.cmd)
 - **Nova função `Initialize-AcessoRemoto`** (menu Rede e outros, opção L; GUI, categoria Rede): política de execução do usuário RemoteSigned, redes como Privadas, WinRM ligado com firewall liberado (Windows PowerShell 5.1 e 7), PowerShell 7 via `Update-PowerShell` e, opcionalmente, inclusão de hosts ou faixas no TrustedHosts.
 - **TrustedHosts:** `-TrustedHosts 'NOTE-01,192.168.1.*'`, `-FaixaLocal` (calcula a /24 da rede atual) ou pergunta no console. Preserva o que já estava autorizado, não duplica e recusa `*` sozinho. Nenhuma faixa de IP é embutida (repositório público).
