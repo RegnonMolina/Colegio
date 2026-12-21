@@ -965,7 +965,7 @@ function Remove-DuplicateFiles {
     $protectedNames = @('desktop.ini', 'thumbs.db', '.gitkeep', '.keep', '.placeholder', 'ntuser.dat', 'iconcache.db')
     $activity = "Busca de Arquivos Duplicados"
     $ts = Get-Date -Format 'yyyyMMdd_HHmmss'
-    $relatoriosDir = "C:\ScriptsLogs\Duplicatas_$ts"
+    $relatoriosDir = Join-Path (Get-SupremoPastaLogs) "Duplicatas_$ts"
 
     $pastasValidas = @($Path | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique)
     if ($pastasValidas.Count -eq 0) {
@@ -1289,11 +1289,8 @@ function Convert-IvmsCctvVideos {
 
             if ($PSCmdlet.ShouldProcess($origem, "converter para '$destino'")) {
                 if (-not (Test-ModoSimulacao)) {
-                    # NOVO: log de "iniciando" ANTES de chamar o ffmpeg -- na GUI o andamento
-                    # é mostrado via tail do arquivo de log (Write-Progress não aparece lá),
-                    # entao sem essa linha a tela ficava muda durante a conversao de cada
-                    # arquivo (que pode demorar), só reportando no final. Com ela, cada
-                    # arquivo aparece no log assim que comeca a ser processado.
+                    # Na GUI o andamento vem do tail do arquivo de log (Write-Progress não aparece lá):
+                    # sem esta linha antes do ffmpeg a tela fica muda durante cada conversão.
                     Write-Log "Convertendo ($i/$total): '$nomeArquivo'..." -Type Info
                     # Comando base validado manualmente pelo Regnon: remux + correção de
                     # SAR (hevc_metadata) + tag hvc1 + audio AAC 64k/16kHz + faststart.
@@ -1505,7 +1502,7 @@ function Compress-Videos {
             }
 
             if ($PSCmdlet.ShouldProcess($origem, "comprimir para '$destino'")) {
-                if (-not $WhatIf) {
+                if (-not (Test-ModoSimulacao)) {
                     if (-not (Test-Path -LiteralPath $pastaDestino)) {
                         New-Item -ItemType Directory -Path $pastaDestino -Force -ErrorAction Stop | Out-Null
                     }
@@ -1880,9 +1877,7 @@ function Invoke-CamFix {
 
 function Clear-WUCache {
     [CmdletBinding(SupportsShouldProcess = $true)]
-    param(
-
-    )
+    param()
     Write-Log "Iniciando limpeza de cache do Windows Update..." -Type Info
     $activity = "Limpeza de Cache do Windows Update"
     $currentStep = 1
@@ -1893,8 +1888,7 @@ function Clear-WUCache {
             Grant-WriteProgress -Activity $activity -Status "Parando serviço 'wuauserv'..." -PercentComplete (($currentStep / $totalSteps) * 100)
             Write-Log "Parando serviço 'wuauserv'..." -Type Info
             if (-not (Test-ModoSimulacao)) {
-                # CORREÇÃO #9 (auditoria): -ErrorAction Stop para que uma falha real
-                # ao parar o serviço seja capturada pelo catch (antes era silenciosa).
+                # -ErrorAction Stop: falha real ao parar o serviço cai no catch em vez de passar em silêncio.
                 Stop-Service wuauserv -Force -ErrorAction Stop
             } else {
                 Write-Log "Modo WhatIf: Serviço 'wuauserv' seria parado." -Type Debug
@@ -1904,8 +1898,7 @@ function Clear-WUCache {
             Grant-WriteProgress -Activity $activity -Status "Removendo conteúdo de 'SoftwareDistribution\Download'..." -PercentComplete (($currentStep / $totalSteps) * 100)
             Write-Log "Removendo conteúdo de '$env:SystemRoot\SoftwareDistribution\Download\'..." -Type Info
             if (-not (Test-ModoSimulacao)) {
-                # CORREÇÃO #9: -ErrorAction Stop — se a pasta estiver bloqueada, o erro
-                # é registrado em vez de deixar o WU num estado inconsistente sem aviso.
+                # -ErrorAction Stop: pasta bloqueada é registrada, não deixa o WU inconsistente sem aviso.
                 Remove-Item "$env:SystemRoot\SoftwareDistribution\Download\*" -Recurse -Force -ErrorAction Stop
             } else {
                 Write-Log "Modo WhatIf: Conteúdo de 'SoftwareDistribution\Download' seria removido." -Type Debug
@@ -1925,8 +1918,7 @@ function Clear-WUCache {
             Write-Log "ERRO ao limpar cache do Windows Update: $(Update-SystemErrorMessage $_.Exception.Message)" -Type Error
             Write-Log "Detalhes do Erro: $($_.Exception.ToString())" -Type Error
         } finally {
-            # CORREÇÃO #9: garantir que o serviço wuauserv seja SEMPRE religado, mesmo que
-            # a remoção acima tenha falhado (evita deixar o Windows Update parado/quebrado).
+            # O wuauserv é sempre religado, mesmo se a remoção acima falhou (não deixa o Windows Update parado).
             if (-not (Test-ModoSimulacao)) {
                 try { if ((Get-Service wuauserv -ErrorAction SilentlyContinue).Status -ne 'Running') { Start-Service wuauserv -ErrorAction SilentlyContinue } } catch {}
             }
@@ -1937,9 +1929,7 @@ function Clear-WUCache {
 
 function Optimize-Volumes {
     [CmdletBinding(SupportsShouldProcess = $true)]
-    param(
-
-    )
+    param()
     Write-Log "Iniciando otimização de volumes (desfragmentação/retrim)..." -Type Info
     $activity = "Otimização de Volumes"
     $volumes = @(Get-Volume | Where-Object { $_.DriveType -eq 'Fixed' -and $_.DriveLetter })
@@ -1998,8 +1988,7 @@ function Optimize-Volumes {
 
 function Clear-WinSxS {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
-    param(
-    )
+    param()
     Write-Log "Iniciando limpeza de WinSxS (Limpeza de Componentes com ResetBase)..." -Type Info
     $activity = "Limpeza de WinSxS"
     if ($PSCmdlet.ShouldProcess("WinSxS", "limpar")) {
@@ -2010,7 +1999,6 @@ function Clear-WinSxS {
                 # O comando DISM não fornece feedback de progresso nativo fácil para Grant-WriteProgress
                 # mas o Out-Null evita que sua saída polua o console.
                 $process = Start-Process -FilePath "Dism.exe" -ArgumentList "/online /Cleanup-Image /StartComponentCleanup /ResetBase" -WindowStyle Hidden -Wait -PassThru
-                $process.WaitForExit()
                 if ($process.ExitCode -ne 0) {
                     throw "Comando DISM falhou com código de saída $($process.ExitCode)."
                 }
@@ -2030,8 +2018,7 @@ function Clear-WinSxS {
 
 function New-ChkDsk {
     [CmdletBinding(SupportsShouldProcess = $true)]
-    param(
-    )
+    param()
     Write-Log "Agendando verificação de disco no próximo reinício para o disco do sistema ($env:SystemDrive)..." -Type Info
     $activity = "Agendamento de ChkDsk"
     if ($PSCmdlet.ShouldProcess("chkdsk no próximo reinício", "agendar")) {
@@ -2071,8 +2058,7 @@ function New-ChkDsk {
 
 function Remove-WindowsOld {
     [CmdletBinding(SupportsShouldProcess = $true)]
-    param(
-    )
+    param()
     Write-Log "Iniciando remoção da pasta Windows.old..." -Type Info
     $activity = "Remoção de Windows.old"
     if ($PSCmdlet.ShouldProcess("pasta Windows.old", "remover")) {
@@ -2379,62 +2365,36 @@ function Grant-WindowsUpdates {
 
 function Grant-Cleanup {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Executando rotinas de limpeza do sistema (agrupadas)..." -Type Info
     $activity = "Rotinas de Limpeza e Otimização"
-    $totalFunctions = 11 # Número total de funções chamadas (excluindo Grant-WindowsUpdates se for interativa)
-    $completedFunctions = 0
+
+    # Passos em ordem (o percentual é posição/total). Todos recebem o -WhatIf do chamador;
+    # o Clear-WinSxS (ConfirmImpact High) ainda leva -Confirm:$false.
+    $passos = @(
+        @{ Status = "Limpeza de cache ARP...";                          Comando = 'Clear-ARP' }
+        @{ Status = "Limpeza de cache DNS...";                          Comando = 'Clear-DNS' }
+        @{ Status = "Limpeza de Prefetch...";                           Comando = 'Clear-Prefetch' }
+        @{ Status = "Limpeza do spooler de impressão...";               Comando = 'Clear-PrintSpooler' }
+        @{ Status = "Limpeza de arquivos temporários...";               Comando = 'Clear-TemporaryFiles' }
+        @{ Status = "Limpeza do cache do Windows Update...";            Comando = 'Clear-WUCache' }
+        @{ Status = "Limpeza do WinSxS...";                             Comando = 'Clear-WinSxS'; Extra = @{ Confirm = $false } }
+        @{ Status = "Limpeza profunda do sistema (logs, etc.)...";      Comando = 'Clear-DeepSystemCleanup' }
+        @{ Status = "Verificando/removendo Windows.old...";             Comando = 'Remove-WindowsOld' }
+        @{ Status = "Agendando ChkDsk para o próximo reboot...";        Comando = 'New-ChkDsk' }
+        @{ Status = "Otimizando volumes do disco...";                   Comando = 'Optimize-Volumes' }
+    )
 
     if ($PSCmdlet.ShouldProcess("rotinas de limpeza agrupadas", "executar")) {
         try {
-            # Chamada das funções menores (propagando $WhatIfPreference, para o -WhatIf do chamador valer)
-            # Acompanhe o progresso geral
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Limpeza de cache ARP..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Clear-ARP -WhatIf:$WhatIfPreference
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Limpeza de cache DNS..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Clear-DNS -WhatIf:$WhatIfPreference
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Limpeza de Prefetch..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Clear-Prefetch -WhatIf:$WhatIfPreference
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Limpeza do spooler de impressão..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Clear-PrintSpooler -WhatIf:$WhatIfPreference
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Limpeza de arquivos temporários..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Clear-TemporaryFiles -WhatIf:$WhatIfPreference
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Limpeza do cache do Windows Update..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Clear-WUCache -WhatIf:$WhatIfPreference
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Limpeza do WinSxS..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Clear-WinSxS -WhatIf:$WhatIfPreference -Confirm:$false
-
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Limpeza profunda do sistema (logs, etc.)..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Clear-DeepSystemCleanup -WhatIf:$WhatIfPreference
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Verificando/removendo Windows.old..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Remove-WindowsOld -WhatIf:$WhatIfPreference
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Agendando ChkDsk para o próximo reboot..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            New-ChkDsk -WhatIf:$WhatIfPreference
-            
-            $completedFunctions++
-            Grant-WriteProgress -Activity $activity -Status "Otimizando volumes do disco..." -PercentComplete (($completedFunctions / $totalFunctions) * 100)
-            Optimize-Volumes -WhatIf:$WhatIfPreference
+            $concluidos = 0
+            foreach ($passo in $passos) {
+                $concluidos++
+                Grant-WriteProgress -Activity $activity -Status $passo.Status -PercentComplete (($concluidos / $passos.Count) * 100)
+                $parametros = @{ WhatIf = $WhatIfPreference }
+                if ($passo.Extra) { $parametros += $passo.Extra }
+                & $passo.Comando @parametros
+            }
 
             Write-Log "Todas as rotinas de limpeza e otimização foram concluídas." -Type Success
         } catch {
@@ -2452,9 +2412,7 @@ function Grant-Cleanup {
 
 function Enable-ClassicContextMenu {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Restaurando menu de contexto clássico (Windows 11)..." -Type Info
     $activity = "Habilitar Menu de Contexto Clássico"
 
