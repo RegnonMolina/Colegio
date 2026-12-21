@@ -4788,8 +4788,7 @@ function Invoke-BloatwareReview {
     }
     if ($itensLista.Count -eq 0) { Write-Log -Message "Nenhum aplicativo candidato encontrado." -Type Info; return }
 
-    # Relatório em texto (para arquivo), antes da escolha
-    $pastaRel = 'C:\ScriptsLogs'
+    $pastaRel = Get-SupremoPastaLogs
     New-Item -ItemType Directory -Force -Path $pastaRel | Out-Null
     $rel = Join-Path $pastaRel ("Bloatware_" + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyyMMdd-HHmm') + '.txt')
     $itensLista | ForEach-Object { ('[{0}] {1}' -f ($(if ($_.Marcado) { 'sugerido' } else { '-' })), $_.Texto) } | Set-Content -LiteralPath $rel -Encoding UTF8
@@ -4906,8 +4905,7 @@ function Invoke-UninstallReview {
     if ($lista.Count -eq 0) { Write-Log -Message "Nenhum aplicativo encontrado." -Type Info; return }
     $lista = @($lista | Sort-Object Ordem)
 
-    # Relatório em texto (arquivo), antes da escolha
-    $pastaRel = 'C:\ScriptsLogs'
+    $pastaRel = Get-SupremoPastaLogs
     New-Item -ItemType Directory -Force -Path $pastaRel | Out-Null
     $rel = Join-Path $pastaRel ('Desinstalacoes_' + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyyMMdd-HHmm') + '.txt')
     $lista | ForEach-Object { $_.Detalhe } | Set-Content -LiteralPath $rel -Encoding UTF8
@@ -5006,8 +5004,7 @@ function Invoke-CleanupReview {
     }
     if ($itensLista.Count -eq 0) { Write-Log -Message "Nada encontrado para limpar." -Type Info; return }
 
-    # Relatório em texto (para arquivo), antes da escolha
-    $pastaRel = 'C:\ScriptsLogs'
+    $pastaRel = Get-SupremoPastaLogs
     New-Item -ItemType Directory -Force -Path $pastaRel | Out-Null
     $rel = Join-Path $pastaRel ("Limpeza_" + $env:COMPUTERNAME + '_' + (Get-Date -Format 'yyyyMMdd-HHmm') + '.txt')
     $itensLista | ForEach-Object { $_.Texto } | Set-Content -LiteralPath $rel -Encoding UTF8
@@ -5217,16 +5214,14 @@ function Reset-GoogleDriveDesktop {
 
 function Invoke-All-NetworkAdvanced {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Iniciando todas as otimizações e configurações de rede avançadas..." -Type Info
     $activity = "Otimizações de Rede Avançadas"
 
     if ($PSCmdlet.ShouldProcess("todas as otimizações de rede", "executar")) {
         Grant-WriteProgress -Activity $activity -Status "Limpando DNS..." -PercentComplete 10
         Write-Log "Chamando Clear-DNS..." -Type Info
-        if (-not (Test-ModoSimulacao)) { Clear-DNS -WhatIf:(Test-ModoSimulacao) } # Assumindo que Clear-DNS existe e suporta WhatIf
+        if (-not (Test-ModoSimulacao)) { Clear-DNS }
 
         Grant-WriteProgress -Activity $activity -Status "Otimizando desempenho de rede..." -PercentComplete 30
         Write-Log "Chamando Optimize-NetworkPerformance..." -Type Info
@@ -5242,7 +5237,7 @@ function Invoke-All-NetworkAdvanced {
 
         Grant-WriteProgress -Activity $activity -Status "Limpando ARP cache..." -PercentComplete 90
         Write-Log "Chamando Clear-ARP..." -Type Info
-        if (-not (Test-ModoSimulacao)) { Clear-ARP -WhatIf:(Test-ModoSimulacao) } # Assumindo que Clear-ARP existe e suporta WhatIf
+        if (-not (Test-ModoSimulacao)) { Clear-ARP }
 
         Write-Log "Todas as otimizações e configurações de rede avançadas concluídas." -Type Success
         Grant-WriteProgress -Activity $activity -Status "Concluído" -PercentComplete 100
@@ -5270,16 +5265,15 @@ function Set-DnsGoogleCloudflare {
                 Write-Log "Nenhum adaptador físico ativo com gateway (fora de domínio) encontrado para configurar DNS." -Type Warning
                 return
             }
-            $bkpDns = "C:\ScriptsLogs\dns_backup.json"
+            $bkpDns = Get-SupremoBackupDns
 
-            $totalAdapters = $netIPConfigurations.Count # Recalcular count após .GetEnumerator()
+            $totalAdapters = $netIPConfigurations.Count
             $currentAdapter = 0
 
             foreach ($config in $netIPConfigurations) {
-                # Nova validação para InterfaceAlias
                 if (-not $config.InterfaceAlias) {
                     Write-Log "AVISO: Adaptador encontrado sem InterfaceAlias. Pulando este adaptador." -Type Warning
-                    continue # Pula para o próximo item no loop
+                    continue
                 }
 
                 $currentAdapter++
@@ -5291,7 +5285,7 @@ function Set-DnsGoogleCloudflare {
                     if (-not (Test-ModoSimulacao)) {
                         # Guarda o DNS atual (reversão: Set-DnsClientServerAddress -InterfaceAlias <nome> -ServerAddresses <antigos> ou -ResetServerAddresses)
                         $dnsAtual = Get-DnsClientServerAddress -InterfaceAlias $config.InterfaceAlias -AddressFamily IPv4 -ErrorAction Stop
-                        if (-not (Test-Path -LiteralPath "C:\ScriptsLogs")) { New-Item -ItemType Directory -Path "C:\ScriptsLogs" -Force -ErrorAction Stop | Out-Null }
+                        if (-not (Test-Path -LiteralPath (Get-SupremoPastaLogs))) { New-Item -ItemType Directory -Path (Get-SupremoPastaLogs) -Force -ErrorAction Stop | Out-Null }
                         $registroDns = [pscustomobject]@{
                             Data           = (Get-Date).ToString('s')
                             InterfaceAlias = $config.InterfaceAlias
@@ -5305,7 +5299,6 @@ function Set-DnsGoogleCloudflare {
                         Write-Log "Modo WhatIf: DNS seria configurado para '1.1.1.1','8.8.8.8' no adaptador $($config.InterfaceAlias)." -Type Debug
                     }
                 } catch {
-                    # Capture o erro específico do Set-DnsClientServerAddress aqui
                     Write-Log "ERRO ao configurar DNS para $($config.InterfaceAlias): $($_.Exception.Message)" -Type Error
                     Write-Log "Detalhes do Erro na configuração do adaptador: $($_.Exception.ToString())" -Type Error
                 }
@@ -5322,9 +5315,7 @@ function Set-DnsGoogleCloudflare {
 
 function Test-InternetSpeed {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Iniciando teste de velocidade de internet..." -Type Info
     $activity = "Teste de Velocidade de Internet"
 
@@ -5465,8 +5456,7 @@ function Optimize-NetworkPerformance {
 
 function Disable-IPv6 {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
-    param(
-    )
+    param()
     Write-Log "Iniciando desabilitação do IPv6..." -Type Info
     $activity = "Desabilitar IPv6"
     if ($PSCmdlet.ShouldProcess("IPv6", "desabilitar")) {
@@ -5477,12 +5467,12 @@ function Disable-IPv6 {
                 $chaveIpv6 = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters"
                 # Guarda o valor anterior (ou AUSENTE) para o Restore-DefaultIPv6.
                 # Não sobrescreve um backup já existente, para não perder o original em execuções repetidas.
-                $bkpIpv6 = "C:\ScriptsLogs\ipv6_DisabledComponents.bak"
+                $bkpIpv6 = Get-SupremoBackupIPv6
                 if (-not (Test-Path -LiteralPath $bkpIpv6)) {
                     $propAnterior = Get-ItemProperty -Path $chaveIpv6 -Name "DisabledComponents" -ErrorAction SilentlyContinue
                     $valorAnterior = 'AUSENTE'
                     if ($propAnterior) { $valorAnterior = [string]$propAnterior.DisabledComponents }
-                    if (-not (Test-Path -LiteralPath "C:\ScriptsLogs")) { New-Item -ItemType Directory -Path "C:\ScriptsLogs" -Force -ErrorAction Stop | Out-Null }
+                    if (-not (Test-Path -LiteralPath (Get-SupremoPastaLogs))) { New-Item -ItemType Directory -Path (Get-SupremoPastaLogs) -Force -ErrorAction Stop | Out-Null }
                     Set-Content -LiteralPath $bkpIpv6 -Value $valorAnterior -Encoding ASCII -ErrorAction Stop
                     Write-Log "Valor anterior de DisabledComponents guardado em $bkpIpv6 ($valorAnterior)." -Type Info
                 }
@@ -5503,8 +5493,7 @@ function Disable-IPv6 {
 
 function Clear-DNS {
     [CmdletBinding(SupportsShouldProcess = $true)]
-    param(
-    )
+    param()
     Write-Log "Iniciando limpeza de cache DNS..." -Type Info
     $activity = "Limpeza de Cache DNS"
     if ($PSCmdlet.ShouldProcess("cache DNS", "limpar")) {
@@ -5513,7 +5502,6 @@ function Clear-DNS {
             Write-Log "Executando 'ipconfig /flushdns'..." -Type Info
             if (-not (Test-ModoSimulacao)) {
                 $process = Start-Process -FilePath "ipconfig.exe" -ArgumentList "/flushdns" -WindowStyle Hidden -Wait -PassThru
-                $process.WaitForExit() # Garante que o processo termine antes de continuar
                 if ($process.ExitCode -ne 0) {
                     throw "Comando ipconfig /flushdns falhou com código de saída $($process.ExitCode)."
                 }
@@ -5532,8 +5520,7 @@ function Clear-DNS {
 
 function Clear-ARP {
     [CmdletBinding(SupportsShouldProcess = $true)]
-    param(
-    )
+    param()
     Write-Log "Iniciando limpeza de cache ARP..." -Type Info
     $activity = "Limpeza de Cache ARP"
     if ($PSCmdlet.ShouldProcess("cache ARP", "limpar")) {
@@ -5542,7 +5529,6 @@ function Clear-ARP {
             Write-Log "Executando 'netsh interface ip delete arpcache'..." -Type Info
             if (-not (Test-ModoSimulacao)) {
                 $process = Start-Process -FilePath "netsh.exe" -ArgumentList "interface ip delete arpcache" -WindowStyle Hidden -Wait -PassThru
-                $process.WaitForExit() # Garante que o processo termine antes de continuar
                 if ($process.ExitCode -ne 0) {
                     throw "Comando netsh interface ip delete arpcache falhou com código de saída $($process.ExitCode)."
                 }
@@ -5563,13 +5549,9 @@ function Clear-ARP {
 
 #region → FUNÇÕES DE DIAGNÓSTICO E INFORMAÇÕES (AJUSTADAS)
 
-# IMPORTANTE: Esta revisão assume que você tem uma função Write-Log definida que suporta o parâmetro -Type (ex: -Type Info, -Type Success, -Type TypeError).
-
 function Show-SystemInfo {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Exibindo informações do sistema..." -Type Info
     $activity = "Coletando Informações do Sistema"
 
@@ -5593,9 +5575,7 @@ function Show-SystemInfo {
 
 function Show-DiskUsage {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Exibindo uso do disco..." -Type Info
     $activity = "Coletando Uso do Disco"
 
@@ -5619,9 +5599,7 @@ function Show-DiskUsage {
 
 function Show-NetworkInfo {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Exibindo informações de rede..." -Type Info
     $activity = "Coletando Informações de Rede"
 
@@ -5655,42 +5633,26 @@ function Show-NetworkInfo {
 
 function Invoke-All-DiagnosticsAdvanced {
     [CmdletBinding(SupportsShouldProcess=$true)]
-    param(
-       
-            )
+    param()
     Write-Log "Iniciando todas as funções avançadas de diagnóstico e informações..." -Type Info
     $activity = "Diagnóstico Avançado"
-    $totalSteps = 7 # Número de funções chamadas
+    $etapas = @(
+        @{ Funcao = 'Show-SystemInfo';     Status = "Exibindo informações do sistema...";    Percentual = 10 }
+        @{ Funcao = 'Show-DiskUsage';      Status = "Exibindo uso do disco...";              Percentual = 25 }
+        @{ Funcao = 'Show-NetworkInfo';    Status = "Exibindo informações de rede...";       Percentual = 40 }
+        @{ Funcao = 'Invoke-SFC-Scan';     Status = "Executando verificação SFC...";         Percentual = 55 }
+        @{ Funcao = 'Invoke-DISM-Scan';    Status = "Executando verificação DISM...";        Percentual = 70 }
+        @{ Funcao = 'Test-SMART-Drives';   Status = "Testando saúde dos discos (SMART)..."; Percentual = 85 }
+        @{ Funcao = 'Test-Memory';         Status = "Agendando teste de memória...";         Percentual = 95 }
+    )
 
     if ($PSCmdlet.ShouldProcess("todas as funções de diagnóstico", "executar")) {
         try {
-            Grant-WriteProgress -Activity $activity -Status "Exibindo informações do sistema..." -PercentComplete 10
-            Write-Log "Chamando Show-SystemInfo..." -Type Info
-            Show-SystemInfo -WhatIf:(Test-ModoSimulacao)
-
-            Grant-WriteProgress -Activity $activity -Status "Exibindo uso do disco..." -PercentComplete 25
-            Write-Log "Chamando Show-DiskUsage..." -Type Info
-            Show-DiskUsage -WhatIf:(Test-ModoSimulacao)
-
-            Grant-WriteProgress -Activity $activity -Status "Exibindo informações de rede..." -PercentComplete 40
-            Write-Log "Chamando Show-NetworkInfo..." -Type Info
-            Show-NetworkInfo -WhatIf:(Test-ModoSimulacao)
-
-            Grant-WriteProgress -Activity $activity -Status "Executando verificação SFC..." -PercentComplete 55
-            Write-Log "Chamando Invoke-SFC-Scan..." -Type Info
-            Invoke-SFC-Scan -WhatIf:(Test-ModoSimulacao)
-
-            Grant-WriteProgress -Activity $activity -Status "Executando verificação DISM..." -PercentComplete 70
-            Write-Log "Chamando Invoke-DISM-Scan..." -Type Info
-            Invoke-DISM-Scan -WhatIf:(Test-ModoSimulacao)
-
-            Grant-WriteProgress -Activity $activity -Status "Testando saúde dos discos (SMART)..." -PercentComplete 85
-            Write-Log "Chamando Test-SMART-Drives..." -Type Info
-            Test-SMART-Drives -WhatIf:(Test-ModoSimulacao)
-
-            Grant-WriteProgress -Activity $activity -Status "Agendando teste de memória..." -PercentComplete 95
-            Write-Log "Chamando Test-Memory..." -Type Info
-            Test-Memory -WhatIf:(Test-ModoSimulacao)
+            foreach ($etapa in $etapas) {
+                Grant-WriteProgress -Activity $activity -Status $etapa.Status -PercentComplete $etapa.Percentual
+                Write-Log "Chamando $($etapa.Funcao)..." -Type Info
+                & $etapa.Funcao -WhatIf:(Test-ModoSimulacao)
+            }
 
             Write-Log "Todas as funções avançadas de diagnóstico e informações concluídas." -Type Success
 
