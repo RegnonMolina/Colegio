@@ -726,18 +726,20 @@ $script:GuiXaml = @'
       </ScrollViewer>
 
       <!-- Coluna lateral fixa: fila de execução e andamento/log -->
-      <Grid Grid.Column="1" Margin="10,16,20,16">
+      <!-- Rola por dentro só se a janela for baixa demais para fila e log juntos; a altura da grade é ajustada em código. -->
+      <ScrollViewer x:Name="ScrAside" Grid.Column="1" Margin="10,16,20,16" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <Grid x:Name="GrdAside">
         <Grid.RowDefinitions>
-          <RowDefinition Height="*" MinHeight="420"/>
-          <RowDefinition x:Name="RowLog" Height="Auto"/>
+          <RowDefinition Height="*" MinHeight="310"/>
+          <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <Border Grid.Row="0" Style="{DynamicResource Cartao}" Padding="0">
           <Grid>
             <Grid.RowDefinitions>
               <RowDefinition Height="Auto"/>
-              <RowDefinition Height="Auto"/>
-              <RowDefinition Height="*" MinHeight="110"/>
+              <RowDefinition Height="*" MinHeight="56" MaxHeight="128"/>
+              <RowDefinition Height="*" MinHeight="70"/>
               <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
@@ -752,7 +754,7 @@ $script:GuiXaml = @'
             </Grid>
 
             <!-- Itens da fila: altura limitada (rola por dentro) para sobrar espaço ao detalhe e aos parâmetros -->
-            <ScrollViewer Grid.Row="1" MaxHeight="128" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
               <StackPanel Margin="14,0,14,6">
                 <TextBlock x:Name="TxtFilaVazia" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"
                            Text="Escolha uma rotina ou ações do catálogo. Elas aparecem aqui, com parâmetros e confirmação, antes de rodar."/>
@@ -849,6 +851,7 @@ $script:GuiXaml = @'
           </Grid>
         </Border>
       </Grid>
+      </ScrollViewer>
     </Grid>
   </Grid>
 </Window>
@@ -1619,6 +1622,8 @@ function Invoke-MaintenanceGuiWindow {
     $btnLogToggle = & $F 'BtnLogToggle'
     $pnlLog       = & $F 'PnlLog'
     $scrMain     = & $F 'ScrMain'
+    $scrAside    = & $F 'ScrAside'
+    $grdAside    = & $F 'GrdAside'
     $txtLogAviso  = & $F 'TxtLogAviso'
 
     $tema = Set-GuiAppearance -Window $window -Prefs $prefs
@@ -1642,8 +1647,8 @@ function Invoke-MaintenanceGuiWindow {
     if ($prefs.JanelaLargura -and $prefs.JanelaAltura) {
         try {
             $areaUtil = [System.Windows.SystemParameters]::WorkArea
-            $window.Width  = [Math]::Max(1000, [Math]::Min([double]$prefs.JanelaLargura, $areaUtil.Width))
-            $window.Height = [Math]::Max(640, [Math]::Min([double]$prefs.JanelaAltura, $areaUtil.Height))
+            $window.Width  = [Math]::Max([Math]::Min(1000, $areaUtil.Width), [Math]::Min([double]$prefs.JanelaLargura, $areaUtil.Width))
+            $window.Height = [Math]::Max([Math]::Min(560, $areaUtil.Height), [Math]::Min([double]$prefs.JanelaAltura, $areaUtil.Height))
             if ($null -ne $prefs.JanelaX -and $null -ne $prefs.JanelaY) {
                 $x = [double]$prefs.JanelaX
                 $y = [double]$prefs.JanelaY
@@ -1740,10 +1745,12 @@ function Invoke-MaintenanceGuiWindow {
         if ($buf.Length) { & $fechar }
         return ,$runs
     }
-    # Texto visível do log (filtro atual), usado em Copiar.
+    # Texto do log no filtro atual, usado em Copiar: todas as linhas do filtro (não só as últimas $st.LogMax da tela), como o Exportar.
     $textoLog = {
-        $faixa = New-Object System.Windows.Documents.TextRange($txtLog.Document.ContentStart, $txtLog.Document.ContentEnd)
-        return $faixa.Text.TrimEnd()
+        $linhas = foreach ($e in $st.Linhas) {
+            if ($st.FiltroNivel -eq 'todos' -or $e.Nivel -eq $st.FiltroNivel) { [string]$e.Texto }
+        }
+        return (@($linhas) -join "`r`n").TrimEnd()
     }
 
     # Redesenha o log inteiro (troca de filtro ou de tema), limitado às últimas $st.LogMax linhas do filtro
@@ -2155,6 +2162,7 @@ function Invoke-MaintenanceGuiWindow {
         foreach ($item in $lstAcoes.Items) {
             if ($item.Acao.Func -eq $Func) {
                 $lstAcoes.SelectedItem = $item
+                $lstAcoes.ScrollIntoView($item)   # lista virtualizada: gera o contêiner da linha antes de pedir BringIntoView
                 $lstAcoes.UpdateLayout()
                 $cont = $lstAcoes.ItemContainerGenerator.ContainerFromItem($item)
                 if ($cont) { $cont.BringIntoView() }
@@ -2181,6 +2189,8 @@ function Invoke-MaintenanceGuiWindow {
             if ((('' + $txtBusca.Text).Trim().ToLower()) -ne $st.TermoAplicado) { & $Refiltrar }
         } catch { Show-GuiHandlerError -Contexto 'Busca' -ErroObj $_ }
     })
+    # Aplica já a busca digitada e ainda não aplicada (usado antes de executar por teclado ou botão)
+    $aplicarBuscaPendente = { if ($timerBusca.IsEnabled) { $timerBusca.Stop(); & $Refiltrar } }
     $txtBusca.Add_TextChanged({ param($s, $e)
         try { $timerBusca.Stop(); $timerBusca.Start() } catch { Show-GuiHandlerError -Contexto 'Busca' -ErroObj $_ }
     })
@@ -2563,7 +2573,10 @@ function Invoke-MaintenanceGuiWindow {
     $executar = {
         if ($st.Handle -or $st.Fila.Count -gt 0) { return }
         # Busca digitada e ainda não aplicada (atraso de 200 ms): aplica antes, para a fila refletir a lista na tela.
-        if ($timerBusca.IsEnabled) { $timerBusca.Stop(); & $Refiltrar }
+        & $aplicarBuscaPendente
+        # Com o filtro aplicado, o botão Executar já reflete a tela: sem marcada e sem ação selecionada na lista, não há o que rodar
+        # (a ação selecionada antes da busca, agora oculta, não pode rodar sozinha).
+        if (-not $btnExec.IsEnabled) { return }
         $fila = & $montarFila
         if ($fila.Count -eq 0) { $txtStatus.Text = 'Nada para executar. Marque ações na lista ou selecione uma.'; return }
         $temDestrutiva = @($fila | Where-Object { $_.Acao.Destr }).Count -gt 0
@@ -2621,7 +2634,8 @@ function Invoke-MaintenanceGuiWindow {
             $btnTema.IsEnabled = $true
             $btnTema.ToolTip = 'Alternar o tema: Automático (segue o Windows), Claro ou Escuro'
         }
-        [System.Windows.Automation.AutomationProperties]::SetName($btnTema, "Alternar tema. Modo atual: $($btnTema.Content)")
+        $nomeTema = if ($st.TemaAtual.Nome -eq 'AltoContraste' -or $st.Prefs.Tema -eq 'AltoContraste') { 'Alto contraste (muda em Personalizar)' } else { ([string]$btnTema.Content) -replace '^Tema:\s*', '' }
+        [System.Windows.Automation.AutomationProperties]::SetName($btnTema, "Alternar tema. Modo atual: $nomeTema")
     }
     & $atualizarBotaoTema
     $btnTema.Add_Click({ param($s, $e)
@@ -2653,9 +2667,12 @@ function Invoke-MaintenanceGuiWindow {
     $ajustarAlturas = {
         $hMain = [double]$scrMain.ActualHeight
         if ($hMain -gt 0) { $lstAcoes.Height = [Math]::Max(240, $hMain - 150) }
-        $hCol = $hMain - 32 - 12                              # corpo da janela menos as margens e o espaço entre os cartões da coluna lateral
-        $logAltura = $hCol - 420 - 150                        # sobra depois do mínimo da fila e do cabeçalho/filtros do log
+        $vp = [double]$scrAside.ActualHeight                  # área visível da coluna lateral
+        $logAltura = $vp - 400 - 12 - 150                     # sobra depois de uma fila confortável (400), do espaço entre cartões e do cabeçalho/filtros do log (150)
         $txtLog.Height = [Math]::Max(60, [Math]::Min(180, $logAltura))
+        # Se fila (mínimo 310) e log não couberem, a coluna ganha rolagem em vez de cortar; senão ocupa exatamente a área visível.
+        $logCartao = if ($pnlLog.Visibility -eq 'Visible') { 150 + $txtLog.Height } else { 100 }
+        if ($vp -gt 0) { $grdAside.Height = [Math]::Max($vp, 310 + 12 + $logCartao) }
     }
     # Janela baixa recolhe o log sozinha (e janela alta o reabre), enquanto a pessoa não tiver usado o botão Recolher/Expandir.
     $window.Add_SizeChanged({ param($s, $e)
@@ -2668,6 +2685,7 @@ function Invoke-MaintenanceGuiWindow {
         } catch { Show-GuiHandlerError -Contexto 'Ajustar alturas' -ErroObj $_ }
     })
     $scrMain.Add_SizeChanged({ param($s, $e) try { & $ajustarAlturas } catch { Show-GuiHandlerError -Contexto 'Ajustar alturas' -ErroObj $_ } })
+    $scrAside.Add_SizeChanged({ param($s, $e) try { & $ajustarAlturas } catch { Show-GuiHandlerError -Contexto 'Ajustar alturas' -ErroObj $_ } })
 
     # Barra superior: dica da busca e indicação de administrador
     $txtBuscaDica.Text = "Buscar entre $(@($catalogo).Count) ações (Ctrl+F)"
@@ -2722,10 +2740,17 @@ function Invoke-MaintenanceGuiWindow {
                 $txtBusca.SelectAll()
                 $e.Handled = $true
             } elseif ($ctrl -and $e.Key -eq 'Return') {
+                & $aplicarBuscaPendente
                 if ($btnExec.IsEnabled) { $btnExec.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Button]::ClickEvent))) }
                 $e.Handled = $true
             } elseif ($e.Key -eq 'Return' -and -not $ctrl) {
-                $executavel = ($origem -eq $txtBusca) -or ($origem -is [System.Windows.Controls.ListBox]) -or ($origem -is [System.Windows.Controls.ListBoxItem])   # Window fora da lista: um Enter solto nunca executa a fila
+                # Só a busca e a lista de ações (ListBoxItem da própria lista, não dos chips) executam com Enter; Window e chips não.
+                $itemDaLista = ($origem -is [System.Windows.Controls.ListBoxItem]) -and ([System.Windows.Controls.ItemsControl]::ItemsControlFromItemContainer($origem) -eq $lstAcoes)
+                $executavel = ($origem -eq $txtBusca) -or ($origem -eq $lstAcoes) -or $itemDaLista
+                if ($executavel) {
+                    & $aplicarBuscaPendente
+                    $e.Handled = $true
+                }
                 if ($executavel -and $btnExec.IsEnabled) {
                     $btnExec.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Button]::ClickEvent)))
                     $e.Handled = $true
