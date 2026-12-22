@@ -272,6 +272,14 @@ function Get-GuiActionCatalog {
     Get-SupremoAcoes -SemApps:$SemApps
 }
 
+# Título de uma ação para exibir na interface: "(sem título)" quando o catálogo traz título nulo ou vazio.
+function Get-GuiTituloAcao {
+    param($Acao)
+    $t = [string]$Acao.Titulo
+    if ([string]::IsNullOrWhiteSpace($t)) { return '(sem título)' }
+    return $t
+}
+
 # Rotinas dos cartões de status, na ordem alfabética do rótulo, a partir do catálogo já carregado.
 # Chave = rótulo do cartão (campo Cartao do catálogo); valor = Função.
 function Get-GuiRotinas {
@@ -396,7 +404,7 @@ $global:GuiEstilosXaml = @'
     <Setter Property="FontSize" Value="{DynamicResource FSBody}"/>
   </Style>
   <Style TargetType="ListBoxItem">
-    <!-- Nome para leitores de tela (UIA): a lista de ações usa GuiAcaoItem.NomeAcessivel; listas sem a propriedade ficam com o nome padrão. -->
+    <!-- Nome para leitores de tela (UIA): a lista de ações usa GuiAcaoItemV2.NomeAcessivel; listas sem a propriedade ficam com o nome padrão. -->
     <Setter Property="AutomationProperties.Name" Value="{Binding NomeAcessivel}"/>
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
     <Setter Property="Padding" Value="8,5"/>
@@ -985,7 +993,7 @@ function New-GuiJanela {
 }
 
 # Componente único de checkbox do GUI: usado nas janelas de seleção, nos parâmetros "sim/não"
-# e (via GuiAcaoItem, no DataTemplate da lista de ações) em todas as listas.
+# e (via GuiAcaoItemV2, no DataTemplate da lista de ações) em todas as listas.
 function New-GuiCheckBox {
     param([string]$Texto = '', [bool]$Marcado = $false)
     $cb = New-Object System.Windows.Controls.CheckBox
@@ -2004,7 +2012,7 @@ function Invoke-MaintenanceGuiWindow {
             [void]$g.Children.Add($num)
             # Título
             $tt = New-Object System.Windows.Controls.TextBlock
-            $tt.Text = [string]$a.Titulo
+            $tt.Text = Get-GuiTituloAcao $a
             # Cor por referência de recurso: TextBlock criado em código, dentro de contêineres ainda soltos, não recebe o estilo implícito.
             $tt.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'Ink')
             $tt.TextWrapping = 'Wrap'
@@ -2035,7 +2043,7 @@ function Invoke-MaintenanceGuiWindow {
             $bx.ToolTip = if ($emExec) { 'A fila não pode mudar durante a execução.' } else { 'Tirar da fila' }
             $bx.IsEnabled = -not $emExec
             $bx.Tag = "fila:$func"
-            [System.Windows.Automation.AutomationProperties]::SetName($bx, "Tirar da fila: $($a.Titulo)")
+            [System.Windows.Automation.AutomationProperties]::SetName($bx, "Tirar da fila: $(Get-GuiTituloAcao $a)")
             [System.Windows.Controls.Grid]::SetColumn($bx, 3)
             $bx.Add_Click({ param($s, $e)
                 try {
@@ -2472,7 +2480,7 @@ function Invoke-MaintenanceGuiWindow {
         $st.Selecao = $a
         $txtDetVazio.Visibility = 'Collapsed'
         $blocoDetalhe.Visibility = 'Visible'
-        $detTitulo.Text = $a.Titulo
+        $detTitulo.Text = Get-GuiTituloAcao $a
         $detCat.Text = "Categoria: $($a.Cat)"
         $detFunc.Text = $a.Func + '()'
         $detDesc.Text = if ($a.Desc) { $a.Desc } else { 'Sem descrição disponível.' }
@@ -2542,7 +2550,7 @@ function Invoke-MaintenanceGuiWindow {
             $m = if ($ehSelecionada) { & $MontarSplatExtra } else { & $ParamsPadrao $a }
             # Install-Applications sem -Apps instalaria TUDO: sem app marcado, a ação é pulada.
             if ($a.Func -eq 'Install-Applications' -and -not $m.Splat.ContainsKey('Apps')) {
-                & $anexarLog "[Warning] $($a.Titulo): nenhum aplicativo marcado. Ação pulada." 'aviso'
+                & $anexarLog "[Warning] $(Get-GuiTituloAcao $a): nenhum aplicativo marcado. Ação pulada." 'aviso'
                 continue
             }
             $fila.Add([pscustomobject]@{ Acao = $a; Splat = $m.Splat; Extra = $m.Extra; Senhas = $m.Senhas })
@@ -2586,11 +2594,11 @@ function Invoke-MaintenanceGuiWindow {
         $a = $item.Acao
         $st.Acao = $a
         $n = $st.FilaIdx + 1
-        $st.StatusBase = "Executando $n de $($st.Fila.Count): $($a.Titulo)..."
+        $st.StatusBase = "Executando $n de $($st.Fila.Count): $(Get-GuiTituloAcao $a)..."
         $txtStatus.Text = $st.StatusBase
         $txtStatus.Foreground = $window.FindResource('Muted')
         & $marcarItem $a.Func 'exec' ([string]$st.TemaAtual.Func)
-        & $anexarLog ">>> $($a.Titulo) -> $($a.Func)" 'info'
+        & $anexarLog ">>> $(Get-GuiTituloAcao $a) ->$($a.Func)" 'info'
         try {
             if (-not $st.Worker) { $st.Worker = New-GuiWorkerRunspace }
             $st.RunInicio = $st.Linhas.Count
@@ -2602,7 +2610,7 @@ function Invoke-MaintenanceGuiWindow {
         } catch {
             # Falha ao iniciar: conta como ✗ e segue para a próxima
             $st.Handle = $null
-            & $anexarLog ("[Error] Falha ao iniciar $($a.Titulo): " + $_.Exception.Message) 'erro'
+            & $anexarLog ("[Error] Falha ao iniciar $(Get-GuiTituloAcao $a): " + $_.Exception.Message) 'erro'
             & $marcarItem $a.Func 'erro' ([string]$st.TemaAtual.Danger)
             $st.FilaErros = [int]$st.FilaErros + 1
             $st.FilaIdx = [int]$st.FilaIdx + 1
@@ -2627,7 +2635,7 @@ function Invoke-MaintenanceGuiWindow {
         if ($fila.Count -eq 0) { $txtStatus.Text = 'Nada para executar. Marque ações na lista ou selecione uma.'; return }
         $temDestrutiva = @($fila | Where-Object { $_.Acao.Destr }).Count -gt 0
         if ($temDestrutiva -and $st.Prefs.ConfirmarDestrutivas) {
-            $linhas = @($fila | ForEach-Object { "- $($_.Acao.Titulo)  [$($_.Acao.Func)]" })
+            $linhas = @($fila | ForEach-Object { "- $(Get-GuiTituloAcao $_.Acao)  [$($_.Acao.Func)]" })
             $resumo = "Ações a executar em sequência ($($fila.Count)):`n" + ($linhas -join "`n") + "`n`nAs alterações serão feitas no computador."
             $ok = Show-GuiConfirmacao -Titulo 'Confirmar ações' -Texto $resumo -TextoBotao 'Executar' -Perigosa $true -Tema $st.TemaAtual -Dono $window
             if (-not $ok) { $txtStatus.Text = 'Execução cancelada.'; return }
@@ -2900,7 +2908,7 @@ function Invoke-MaintenanceGuiWindow {
                 if ($resultado -eq 'aviso') { $st.FilaAvisos = [int]$st.FilaAvisos + 1 }
                 & $marcarItem $st.Acao.Func 'ok' ([string]$st.TemaAtual.Sucesso)
             }
-            & $anexarLog ("<<< $($st.Acao.Titulo): " + $(if ($resultado -eq 'erro') { 'falhou' } elseif ($resultado -eq 'aviso') { 'concluído com avisos' } else { 'concluído' }) + $tempoTxt) 'info'
+            & $anexarLog ("<<< $(Get-GuiTituloAcao $st.Acao): " + $(if ($resultado -eq 'erro') { 'falhou' } elseif ($resultado -eq 'aviso') { 'concluído com avisos' } else { 'concluído' }) + $tempoTxt) 'info'
 
             # Próxima ação da fila (ou encerra)
             $st.FilaIdx = [int]$st.FilaIdx + 1
@@ -2928,7 +2936,7 @@ function Invoke-MaintenanceGuiWindow {
             if ($st.Handle -or $st.Fila.Count -gt 0) {
                 $st.Fechando = $true
                 try {
-                    $ok = Show-GuiConfirmacao -Titulo 'Execução em andamento' -Texto "Há uma ação em execução. Fechar agora a interrompe no meio e pode deixar o Windows em estado incompleto.`n`nSe a ação estiver esperando uma resposta em outra janela, feche essa janela também.`n`nDeseja fechar mesmo assim?" -TextoBotao 'Fechar e interromper' -Perigosa $true -Tema $st.TemaAtual -Dono $window
+                    $ok = Show-GuiConfirmacao -Titulo 'Execução em andamento' -Texto "Há uma ação em execução. Fechar agora pede à ação que pare, mas ela pode não parar na hora: programas externos que ela iniciou e aguarda (DISM, cleanmgr, OneDrive) podem continuar até terminarem sozinhos, e o Windows pode ficar em estado incompleto.`n`nSe a ação estiver esperando uma resposta em outra janela, feche essa janela: enquanto ela estiver aberta, o PowerShell continua em execução.`n`nDeseja fechar mesmo assim?" -TextoBotao 'Fechar e interromper' -Perigosa $true -Tema $st.TemaAtual -Dono $window
                 } finally { $st.Fechando = $false }
                 if (-not $ok) { $e.Cancel = $true }
             }
