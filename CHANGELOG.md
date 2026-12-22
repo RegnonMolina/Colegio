@@ -4,6 +4,17 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/).
 
 ## [Não lançado] - GUI repaginada
 
+### Layout por tarefas na GUI (protótipo aprovado)
+- **Barra superior** (Grafite nos dois temas): marca, busca global (Ctrl+F), indicação de administrador com o nome do computador, botão de tema (Claro e Escuro; Alto contraste só em Personalizar) e Personalizar.
+- **Rotinas completas** em cartões (os de `Get-GuiRotinas`, em ordem alfabética) com selo Pronta/Na fila e botão para adicionar à fila; a última execução e o resultado continuam no cartão.
+- **Catálogo de ações:** categorias em chips com contagem (substituem a lista lateral; mesma lógica de filtro) e linhas com título, categoria, selo Destrutiva e botão Adicionar/Tirar da fila. O mecanismo de marcação é o mesmo (a marca é a fila).
+- **Coluna lateral fixa "Fila de execução":** itens numerados com remover, Limpar, detalhe e parâmetros da ação selecionada (só quando ela está na fila), aviso de ação destrutiva e Executar, que fica vermelho (estilo `BotaoPerigoso`) quando há destrutiva. A confirmação, o worker em runspace, os parâmetros e o resultado por ação não mudaram.
+- **"Andamento e log" recolhível:** barra de progresso e status sempre visíveis; log colorido por nível (erro, aviso, sucesso), com o filtro por nível, Copiar e Exportar.
+- Janela redimensionável, mínimo 1000 x 640, sem rolagem horizontal. Sem separadores arrastáveis.
+- **Diferença de comportamento (intencional):** a fila executa todas as ações marcadas, também as que o filtro de busca ou categoria esconde no momento (antes só rodavam as marcadas visíveis). Executar sem nada marcado continua rodando a ação selecionada.
+- **Correção de dia:** a lista suspensa (filtro do log, opções de parâmetros e Personalizar) ficava com texto claro sobre fundo branco no tema escuro; ganhou modelo próprio com os tokens.
+- Provado: parser, PSScriptAnalyzer e anti-fantasma; janela montada com o catálogo real em Claro, Escuro e Alto contraste (1280 x 800 e 1000 x 640); fila executada de verdade no worker (sucesso, aviso e falha), com a confirmação cancelada e confirmada. Não testado em máquina do colégio com administrador e ações reais.
+
 ### Refatoração interna sem mudança de comportamento
 - Registro único de ações (`Get-SupremoAcoes`), orquestradores como listas de etapas (`Get-SupremoSequencia`), menus de texto por `Show-MenuSupremo`, caminhos e níveis de log centralizados, texto do perfil em `Get-PerfilSupremoTexto`, runspaces da GUI por `New-GuiSessionState`.
 - Código morto removido (sem chamadores em nenhum dos dois arquivos, README ou workflow): `Suspend-Script`, `Test-RequiredFunctions`, `Show-PersonalizationMenu`, `Show-UtilitiesMenu`, `Show-WindowsFeaturesMenu`, `Restart-ComputerConfirmation`, `Stop-ComputerConfirmation`, `Grant-TrackProgress`, `Safe-WriteProgress`, `ConvertTo-GuiResumoExec` e as chaves `Cleanup` e `GPORegistrySettings` de `$ScriptConfig`. Parâmetros de linha de comando e funções do catálogo da GUI foram mantidos.

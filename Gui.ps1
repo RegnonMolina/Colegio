@@ -9,8 +9,12 @@
 # no escopo quando este arquivo roda. Requer WPF (Windows + .NET).
 #
 # Recursos desta versão:
-#  - Painel de status com um cartão por rotina (Apps, Bloatware, Completa, Contas, Impressoras,
-#    Limpeza, Portáteis, Rede): última execução e resultado (sucesso, aviso, erro),
+#  - Layout por tarefas (dez/2026): barra superior (busca global, administrador, tema, Personalizar),
+#    "Rotinas completas" em cartões, "Catálogo de ações" com categorias em chips e linhas com botão
+#    Adicionar/Tirar da fila, coluna lateral fixa "Fila de execução" (itens numerados, parâmetros da
+#    ação selecionada, aviso de destrutiva, Executar) e "Andamento e log" recolhível com log colorido.
+#  - Cartões das rotinas (Apps, Bloatware, Completa, Contas, Impressoras, Limpeza, Portáteis, Rede):
+#    selo Pronta/Na fila, última execução e resultado (sucesso, aviso, erro),
 #    guardados em %APPDATA%\ScriptSupremo\gui-status.json. Clicar no cartão abre a ação.
 #  - Janela de checkbox única (Show-GuiCheckboxPicker) para bloatware, apps portáteis,
 #    apps e impressoras, com "Marcar todos" e "Desmarcar todos". No runspace de fundo
@@ -334,11 +338,51 @@ $global:GuiEstilosXaml = @'
     <Setter Property="FontSize" Value="{DynamicResource FSBody}"/>
     <Setter Property="Padding" Value="8,5"/>
   </Style>
+  <!-- Lista suspensa com modelo próprio: o modelo padrão do WPF ignora Background e deixava o texto claro
+       sobre fundo branco no tema escuro. Caixa, seta e lista usam só tokens. -->
   <Style TargetType="ComboBox">
     <Setter Property="Background" Value="{DynamicResource PanelDark}"/>
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource BorderCtl}"/>
     <Setter Property="FontSize" Value="{DynamicResource FSBody}"/>
+    <Setter Property="Padding" Value="8,4,28,4"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ComboBox">
+          <Grid SnapsToDevicePixels="True">
+            <ToggleButton x:Name="Alternar" Focusable="False" ClickMode="Press"
+                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+              <ToggleButton.Template>
+                <ControlTemplate TargetType="ToggleButton">
+                  <Border x:Name="Raiz" Background="{DynamicResource PanelDark}" BorderBrush="{DynamicResource BorderCtl}" BorderThickness="1" CornerRadius="6">
+                    <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Data="M0,0 L4,4 L8,0"
+                          Stroke="{DynamicResource Ink}" StrokeThickness="1.6"/>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Raiz" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+                    <Trigger Property="IsChecked" Value="True"><Setter TargetName="Raiz" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </ToggleButton.Template>
+            </ToggleButton>
+            <ContentPresenter IsHitTestVisible="False" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" HorizontalAlignment="Left"
+                              Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                              ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}" ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}"/>
+            <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+              <Border Background="{DynamicResource Panel}" BorderBrush="{DynamicResource BorderCtl}" BorderThickness="1" CornerRadius="6" Margin="0,2,0,0"
+                      MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="260">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                </ScrollViewer>
+              </Border>
+            </Popup>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
   <Style TargetType="ComboBoxItem">
     <Setter Property="Background" Value="{DynamicResource Panel}"/>
@@ -354,6 +398,7 @@ $global:GuiEstilosXaml = @'
   <Style TargetType="ListBoxItem">
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
     <Setter Property="Padding" Value="8,5"/>
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
     <Setter Property="BorderThickness" Value="0"/>
     <Setter Property="BorderBrush" Value="Transparent"/>
     <Setter Property="Background" Value="Transparent"/>
@@ -456,6 +501,38 @@ $global:GuiEstilosXaml = @'
       </Setter.Value>
     </Setter>
   </Style>
+  <!-- Chip de categoria (filtro do catálogo): pílula; selecionado em Accent com texto AccentInk. -->
+  <Style x:Key="ChipCategoria" TargetType="ListBoxItem">
+    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+    <Setter Property="Margin" Value="0,0,6,6"/>
+    <Setter Property="Padding" Value="12,4"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ListBoxItem">
+          <Border x:Name="Raiz" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource BorderCtl}"
+                  BorderThickness="1" CornerRadius="15" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+            <ContentPresenter VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Raiz" Property="Background" Value="{DynamicResource PanelDark}"/>
+              <Setter TargetName="Raiz" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="Raiz" Property="BorderBrush" Value="{DynamicResource Ink}"/>
+              <Setter TargetName="Raiz" Property="BorderThickness" Value="2"/>
+            </Trigger>
+            <Trigger Property="IsSelected" Value="True">
+              <Setter TargetName="Raiz" Property="Background" Value="{DynamicResource Accent}"/>
+              <Setter TargetName="Raiz" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+              <Setter Property="Foreground" Value="{DynamicResource AccentInk}"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
   <Style x:Key="Cartao" TargetType="Border">
     <Setter Property="Background" Value="{DynamicResource Panel}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
@@ -480,161 +557,289 @@ $global:GuiEstilosXaml = @'
 $script:GuiXaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Script Supremo de Manutenção" Height="800" Width="1140" MinWidth="860" MinHeight="600"
+        Title="Script Supremo de Manutenção" Height="800" Width="1280" MinWidth="1000" MinHeight="640"
         WindowStartupLocation="CenterScreen" Background="{DynamicResource Bg}" FontFamily="Google Sans, Segoe UI">
-  <Grid Margin="16">
+  <Grid>
     <Grid.RowDefinitions>
-      <RowDefinition Height="Auto"/>
-      <RowDefinition Height="Auto"/>
-      <RowDefinition Height="Auto"/>
-      <RowDefinition Height="*" MinHeight="170"/>
-      <RowDefinition Height="8"/>
-      <RowDefinition Height="200" MinHeight="110"/>
+      <RowDefinition Height="52"/>
+      <RowDefinition Height="*"/>
     </Grid.RowDefinitions>
 
-    <!-- 0: cabeçalho -->
-    <Grid Grid.Row="0" Margin="0,0,0,12">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*"/>
-        <ColumnDefinition Width="Auto"/>
-      </Grid.ColumnDefinitions>
-      <StackPanel>
-        <TextBlock Text="COLÉGIO MUNDO DO SABER" Style="{DynamicResource RotuloCaps}" Margin="0"/>
-        <TextBlock Text="Script Supremo de Manutenção" FontSize="24" FontWeight="SemiBold" Margin="0,2,0,0"/>
-      </StackPanel>
-      <Button x:Name="BtnPersonalizar" Grid.Column="1" Content="&#9881; Personalizar" Style="{DynamicResource BotaoSecundario}" VerticalAlignment="Center"/>
-    </Grid>
-
-    <!-- 1: status das rotinas (cartões preenchidos em código) -->
-    <StackPanel Grid.Row="1" Margin="0,0,0,4">
-      <TextBlock Text="STATUS DAS ROTINAS" Style="{DynamicResource RotuloCaps}" Margin="0,0,0,6"/>
-      <WrapPanel x:Name="PnlCards"/>
-    </StackPanel>
-
-    <!-- 2: busca + atalhos -->
-    <Grid Grid.Row="2" Margin="0,6,0,12">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*"/>
-        <ColumnDefinition Width="Auto"/>
-      </Grid.ColumnDefinitions>
-      <TextBox x:Name="TxtBusca" Height="36" ToolTip="Buscar ação (Ctrl+F)"/>
-      <TextBlock x:Name="TxtAtalhos" Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"
-                 Text="Ctrl+F buscar  |  Enter executar  |  Esc fechar"/>
-    </Grid>
-
-    <!-- 3: categorias | ações | detalhe -->
-    <Grid Grid.Row="3">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="190" MinWidth="120"/>
-        <ColumnDefinition Width="6"/>
-        <ColumnDefinition Width="*" MinWidth="240"/>
-        <ColumnDefinition Width="6"/>
-        <ColumnDefinition Width="360" MinWidth="260"/>
-      </Grid.ColumnDefinitions>
-
-      <ListBox x:Name="LstCategorias" Grid.Column="0"/>
-
-      <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                    Cursor="SizeWE" Style="{DynamicResource Divisor}"/>
-
-      <Grid Grid.Column="2">
-        <Grid.RowDefinitions>
-          <RowDefinition Height="Auto"/>
-          <RowDefinition Height="*" MinHeight="80"/>
-          <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
-        <!-- Barra da lista: marcar/desmarcar todas as ações visíveis e contador das marcadas -->
-        <Grid Grid.Row="0" Margin="0,0,0,6">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="*"/>
-          </Grid.ColumnDefinitions>
-          <Button x:Name="BtnMarcarTodas" Grid.Column="0" Content="Marcar todas" Style="{DynamicResource BotaoSecundario}" Padding="10,4"/>
-          <Button x:Name="BtnDesmarcarTodas" Grid.Column="1" Content="Desmarcar todas" Style="{DynamicResource BotaoSecundario}" Padding="10,4" Margin="6,0,0,0"/>
-          <TextBlock x:Name="TxtMarcadas" Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{DynamicResource Muted}"/>
-        </Grid>
-        <ListBox x:Name="LstAcoes" Grid.Row="1">
-          <ListBox.ItemTemplate>
-            <DataTemplate>
-              <StackPanel Orientation="Horizontal" Margin="2">
-                <CheckBox IsChecked="{Binding Marcado, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,8,0" ToolTip="Marcar para executar em sequência"/>
-                <TextBlock Text="{Binding Marca}" Width="18" Foreground="{Binding Cor}" FontWeight="Bold"/>
-                <TextBlock Text="{Binding Titulo}" Foreground="{Binding Cor}"/>
-                <TextBlock Text="{Binding ResultadoTexto}" Foreground="{Binding ResultadoCor}" FontWeight="Bold" Margin="8,0,0,0"/>
-              </StackPanel>
-            </DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
-        <Border Grid.Row="2" Background="{DynamicResource PanelDark}" BorderBrush="{DynamicResource Border}"
-                BorderThickness="1" CornerRadius="6" Margin="0,6,0,0" Padding="10,8">
-          <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="110">
-            <TextBlock x:Name="TxtAcaoResumo" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"
-                       Text="Selecione uma ação à esquerda para ver o que ela faz."/>
-          </ScrollViewer>
-        </Border>
-      </Grid>
-
-      <GridSplitter Grid.Column="3" Width="6" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                    Cursor="SizeWE" Style="{DynamicResource Divisor}"/>
-
-      <Border Grid.Column="4" Style="{DynamicResource Cartao}" Padding="0">
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
-          <StackPanel Margin="14">
-            <TextBlock x:Name="TxtDetTitulo" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
-            <TextBlock x:Name="TxtDetCat" Foreground="{DynamicResource Muted}" Margin="0,4,0,0"/>
-            <TextBlock x:Name="TxtDetFunc" Foreground="{DynamicResource Func}" FontFamily="Consolas" Margin="0,2,0,10"/>
-
-            <TextBlock Text="DESCRIÇÃO" Style="{DynamicResource RotuloCaps}"/>
-            <TextBlock x:Name="TxtDetDesc" TextWrapping="Wrap" Margin="0,0,0,8"/>
-            <TextBlock x:Name="TxtDetAviso" Foreground="{DynamicResource Danger}" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,8"/>
-
-            <TextBlock x:Name="TxtParamsTitulo" Text="PARÂMETROS" Style="{DynamicResource RotuloCaps}" Visibility="Collapsed"/>
-            <StackPanel x:Name="PnlParams"/>
-
-            <TextBlock Text="ARGUMENTOS EXTRAS (AVANÇADO)" Style="{DynamicResource RotuloCaps}"/>
-            <TextBox x:Name="TxtExtra" Height="30"/>
-            <TextBlock x:Name="TxtArgDica" Foreground="{DynamicResource Muted}" FontSize="11" FontStyle="Italic" TextWrapping="Wrap" Margin="0,3,0,0"/>
-
-            <Button x:Name="BtnExecutar" Content="Executar" Style="{DynamicResource BotaoPrimario}" Height="42" IsEnabled="False" Margin="0,14,0,0"/>
-            <Button x:Name="BtnVerComando" Content="Ver comando equivalente" Style="{DynamicResource BotaoSecundario}" Margin="0,6,0,0" HorizontalAlignment="Stretch"/>
-            <ProgressBar x:Name="PrgExec" Height="10" Margin="0,10,0,0" Visibility="Collapsed" IsIndeterminate="False"
-                         Foreground="{DynamicResource Accent}" Background="{DynamicResource PanelDark}" BorderThickness="0"/>
-            <TextBlock x:Name="TxtStatus" Margin="0,8,0,0" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+    <!-- 0: barra superior (marca, busca global, administrador, tema, personalizar) -->
+    <Border Grid.Row="0" Background="{DynamicResource BarraBg}" BorderBrush="{DynamicResource BarraBorder}" BorderThickness="0,0,0,1">
+      <Grid Margin="20,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+          <Border Width="28" Height="28" CornerRadius="8" Background="{DynamicResource Accent}">
+            <TextBlock Text="S" Foreground="{DynamicResource AccentInk}" FontSize="15" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+            <TextBlock Text="COLÉGIO MUNDO DO SABER" Style="{DynamicResource RotuloCaps}" Foreground="{DynamicResource BarraMuted}" Margin="0"/>
+            <TextBlock Text="Script Supremo" Foreground="{DynamicResource BarraInk}" FontSize="16" FontWeight="Bold" Margin="0,-1,0,0"/>
           </StackPanel>
-        </ScrollViewer>
-      </Border>
-    </Grid>
-
-    <GridSplitter Grid.Row="4" Height="8" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                  Cursor="SizeNS" Style="{DynamicResource Divisor}"/>
-
-    <!-- 5: log ao vivo -->
-    <Border Grid.Row="5" Style="{DynamicResource Cartao}" Padding="10">
-      <Grid>
-        <Grid.RowDefinitions>
-          <RowDefinition Height="Auto"/>
-          <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
-        <Grid Grid.Row="0" Margin="0,0,0,6">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="Auto"/>
-          </Grid.ColumnDefinitions>
-          <TextBlock Text="LOG AO VIVO" Style="{DynamicResource RotuloCaps}" Margin="0" VerticalAlignment="Center"/>
-          <StackPanel Grid.Column="2" Orientation="Horizontal">
-            <TextBlock Text="Mostrar:" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-            <ComboBox x:Name="CboNivel" Width="130" DisplayMemberPath="Rotulo"/>
-            <Button x:Name="BtnCopiarLog" Content="Copiar" Style="{DynamicResource BotaoSecundario}" Margin="10,0,0,0" Padding="10,4"/>
-            <Button x:Name="BtnExportarLog" Content="Exportar .txt" Style="{DynamicResource BotaoSecundario}" Margin="6,0,0,0" Padding="10,4"/>
-          </StackPanel>
+        </StackPanel>
+        <Grid Grid.Column="1" Margin="28,0" MaxWidth="560" VerticalAlignment="Center">
+          <TextBox x:Name="TxtBusca" Height="34" ToolTip="Buscar ação (Ctrl+F)" AutomationProperties.Name="Buscar ação"/>
+          <TextBlock x:Name="TxtBuscaDica" Text="Buscar ação (Ctrl+F)" IsHitTestVisible="False" Margin="12,0,12,0" VerticalAlignment="Center"
+                     Foreground="{DynamicResource Muted}" FontSize="{DynamicResource FSBody}" TextTrimming="CharacterEllipsis">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock">
+                <Setter Property="Visibility" Value="Collapsed"/>
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding Text, ElementName=TxtBusca}" Value="">
+                    <Setter Property="Visibility" Value="Visible"/>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
         </Grid>
-        <TextBox x:Name="TxtLog" Grid.Row="1" IsReadOnly="True" TextWrapping="NoWrap" VerticalContentAlignment="Top"
-                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                 FontFamily="Consolas" FontSize="{DynamicResource FSLog}" BorderThickness="0"/>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
+          <Ellipse x:Name="PtAdmin" Width="8" Height="8" Fill="{DynamicResource Accent}" VerticalAlignment="Center"/>
+          <TextBlock x:Name="TxtAdmin" Margin="6,0,0,0" Foreground="{DynamicResource BarraMuted}" FontSize="{DynamicResource FSCaps}" VerticalAlignment="Center"/>
+        </StackPanel>
+        <Button x:Name="BtnTema" Grid.Column="3" Content="Tema escuro" Style="{DynamicResource BotaoSecundario}" Padding="12,5" VerticalAlignment="Center"
+                ToolTip="Alternar entre tema claro e escuro" AutomationProperties.Name="Alternar tema claro e escuro"/>
+        <Button x:Name="BtnPersonalizar" Grid.Column="4" Content="&#9881; Personalizar" Style="{DynamicResource BotaoSecundario}" Padding="12,5" Margin="8,0,0,0" VerticalAlignment="Center"/>
       </Grid>
     </Border>
+
+    <!-- 1: corpo = coluna principal (rola) | coluna lateral fixa (fila, execução e log) -->
+    <Grid Grid.Row="1">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="380"/>
+      </Grid.ColumnDefinitions>
+
+      <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="20,20,10,20">
+
+          <!-- Rotinas completas (cartões preenchidos em código) -->
+          <StackPanel Margin="0,0,0,22">
+            <TextBlock Text="Rotinas completas" FontSize="16" FontWeight="Bold"/>
+            <TextBlock Text="Um clique adiciona o conjunto inteiro à fila. Ordem alfabética." Foreground="{DynamicResource Muted}"
+                       FontSize="{DynamicResource FSCaps}" Margin="0,2,0,10" TextWrapping="Wrap"/>
+            <WrapPanel x:Name="PnlCards"/>
+          </StackPanel>
+
+          <!-- Catálogo: categorias em chips, lista de ações em linhas -->
+          <StackPanel>
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="Catálogo de ações" FontSize="16" FontWeight="Bold"/>
+              <TextBlock x:Name="TxtContagem" Grid.Column="1" Foreground="{DynamicResource Muted}" FontSize="{DynamicResource FSCaps}" VerticalAlignment="Bottom"/>
+            </Grid>
+            <TextBlock Text="Escolha uma categoria, busque pelo nome e adicione à fila." Foreground="{DynamicResource Muted}"
+                       FontSize="{DynamicResource FSCaps}" Margin="0,2,0,10" TextWrapping="Wrap"/>
+
+            <ListBox x:Name="LstCategorias" BorderThickness="0" Background="Transparent" Margin="0,0,0,4"
+                     ItemContainerStyle="{DynamicResource ChipCategoria}"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+              <ListBox.ItemsPanel>
+                <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+              </ListBox.ItemsPanel>
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="{Binding Nome}" FontWeight="Medium" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"/>
+                    <TextBlock Text="{Binding Contagem}" Opacity="0.75" Margin="6,0,0,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"/>
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+
+            <!-- Barra da lista: adicionar/tirar todas as visíveis e contador da fila -->
+            <Grid Margin="0,0,0,8">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <WrapPanel Grid.Column="0" VerticalAlignment="Center">
+                <Button x:Name="BtnMarcarTodas" Content="Adicionar visíveis" Style="{DynamicResource BotaoSecundario}" Padding="10,4" Margin="0,0,6,0"/>
+                <Button x:Name="BtnDesmarcarTodas" Content="Tirar visíveis" Style="{DynamicResource BotaoSecundario}" Padding="10,4"/>
+              </WrapPanel>
+              <TextBlock x:Name="TxtMarcadas" Grid.Column="1" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="{DynamicResource Muted}"/>
+            </Grid>
+
+            <Border Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="8" Padding="4">
+              <Grid>
+                <ListBox x:Name="LstAcoes" BorderThickness="0" Background="Transparent"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate>
+                      <Border x:Name="Linha" BorderThickness="3,0,0,0" BorderBrush="Transparent" Padding="8,4,0,4">
+                        <Grid>
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                          </Grid.ColumnDefinitions>
+                          <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                              <TextBlock Text="{Binding Titulo}" FontWeight="Medium" TextWrapping="Wrap"/>
+                              <TextBlock Text="{Binding ResultadoTexto}" Foreground="{Binding ResultadoCor}" FontWeight="Bold" Margin="8,0,0,0"/>
+                            </StackPanel>
+                            <TextBlock Text="{Binding Acao.Cat}" Foreground="{DynamicResource Muted}" FontSize="{DynamicResource FSCaps}"/>
+                          </StackPanel>
+                          <Border x:Name="SeloDestr" Grid.Column="1" Visibility="Collapsed" Background="{DynamicResource DangerSoft}" CornerRadius="10"
+                                  Padding="8,2" Margin="8,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="Destrutiva" Foreground="{DynamicResource Danger}" FontSize="{DynamicResource FSCaps}" FontWeight="SemiBold"/>
+                          </Border>
+                          <Grid Grid.Column="2" MinWidth="118" Margin="10,0,0,0" VerticalAlignment="Center">
+                            <Button x:Name="BtnAdd" Content="Adicionar" Style="{DynamicResource BotaoSecundario}" Padding="8,3"
+                                    AutomationProperties.Name="{Binding Titulo}"/>
+                            <Button x:Name="BtnTirar" Content="Tirar da fila" Style="{DynamicResource BotaoPrimario}" Padding="8,3" Visibility="Collapsed"
+                                    AutomationProperties.Name="{Binding Titulo}"/>
+                          </Grid>
+                        </Grid>
+                      </Border>
+                      <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding Marca}" Value="&#x26A0;">
+                          <Setter TargetName="SeloDestr" Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding Marcado}" Value="True">
+                          <Setter TargetName="BtnAdd" Property="Visibility" Value="Collapsed"/>
+                          <Setter TargetName="BtnTirar" Property="Visibility" Value="Visible"/>
+                          <Setter TargetName="Linha" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                        </DataTrigger>
+                      </DataTemplate.Triggers>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+                <TextBlock x:Name="TxtListaVazia" Visibility="Collapsed" Margin="24" TextAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"
+                           Text="Nenhuma ação encontrada. Limpe a busca ou escolha outra categoria."/>
+              </Grid>
+            </Border>
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+
+      <!-- Coluna lateral fixa: fila de execução e andamento/log -->
+      <Grid Grid.Column="1" Margin="10,16,20,16">
+        <Grid.RowDefinitions>
+          <RowDefinition x:Name="RowFila" Height="4*" MinHeight="250"/>
+          <RowDefinition x:Name="RowLog" Height="3*" MinHeight="200"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Style="{DynamicResource Cartao}" Padding="0">
+          <Grid>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="*"/>
+              <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <Grid Grid.Row="0" Margin="14,12,14,8">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="Fila de execução" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
+              <Button x:Name="BtnLimparFila" Grid.Column="1" Content="Limpar" Style="{DynamicResource BotaoSecundario}" Padding="10,3" IsEnabled="False"
+                      ToolTip="Tirar todas as ações da fila"/>
+            </Grid>
+
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Margin="14,0,14,10">
+                <TextBlock x:Name="TxtFilaVazia" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"
+                           Text="Escolha uma rotina ou ações do catálogo. Elas aparecem aqui, com parâmetros e confirmação, antes de rodar."/>
+                <TextBlock x:Name="TxtFilaImplicita" Visibility="Collapsed" Foreground="{DynamicResource Muted}" FontSize="{DynamicResource FSCaps}" TextWrapping="Wrap" Margin="0,0,0,6"
+                           Text="Nada foi adicionado: Executar roda só a ação selecionada."/>
+                <StackPanel x:Name="PnlFila"/>
+
+                <TextBlock x:Name="TxtDetVazio" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,10,0,0"
+                           Text="Selecione uma ação no catálogo para ver o que ela faz."/>
+                <StackPanel x:Name="BlocoDetalhe" Visibility="Collapsed" Margin="0,8,0,0">
+                  <TextBlock Text="AÇÃO SELECIONADA" Style="{DynamicResource RotuloCaps}" Margin="0,0,0,4"/>
+                  <TextBlock x:Name="TxtDetTitulo" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                  <TextBlock x:Name="TxtDetCat" Foreground="{DynamicResource Muted}" Margin="0,2,0,0"/>
+                  <TextBlock x:Name="TxtDetFunc" Foreground="{DynamicResource Func}" Margin="0,0,0,6"/>
+                  <TextBlock x:Name="TxtDetDesc" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                  <TextBlock x:Name="TxtDetAviso" Foreground="{DynamicResource Danger}" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                  <TextBlock x:Name="TxtParamsDica" Visibility="Collapsed" Foreground="{DynamicResource Muted}" FontSize="{DynamicResource FSCaps}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                  <StackPanel x:Name="BlocoParams">
+                    <TextBlock x:Name="TxtParamsTitulo" Text="PARÂMETROS" Style="{DynamicResource RotuloCaps}" Visibility="Collapsed"/>
+                    <StackPanel x:Name="PnlParams"/>
+
+                    <TextBlock Text="ARGUMENTOS EXTRAS (AVANÇADO)" Style="{DynamicResource RotuloCaps}"/>
+                    <TextBox x:Name="TxtExtra" Height="30"/>
+                    <TextBlock x:Name="TxtArgDica" Foreground="{DynamicResource Muted}" FontSize="{DynamicResource FSCaps}" FontStyle="Italic" TextWrapping="Wrap" Margin="0,3,0,0"/>
+
+                    <Button x:Name="BtnVerComando" Content="Ver comando equivalente" Style="{DynamicResource BotaoSecundario}" Margin="0,10,0,0" HorizontalAlignment="Stretch"/>
+                  </StackPanel>
+                </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+
+            <Border Grid.Row="2" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="14,10,14,12">
+              <StackPanel>
+                <Border x:Name="AvisoFila" Visibility="Collapsed" Background="{DynamicResource AvisoSoft}" CornerRadius="6" Padding="10,8" Margin="0,0,0,10">
+                  <TextBlock x:Name="TxtAvisoFila" Foreground="{DynamicResource Aviso}" TextWrapping="Wrap" FontSize="{DynamicResource FSCaps}"/>
+                </Border>
+                <Button x:Name="BtnExecutar" Content="Executar" Style="{DynamicResource BotaoPrimario}" Height="40" IsEnabled="False"/>
+                <TextBlock x:Name="TxtAtalhos" Margin="0,8,0,0" Foreground="{DynamicResource Muted}" FontSize="{DynamicResource FSCaps}" TextWrapping="Wrap"
+                           Text="Ctrl+F buscar  |  Enter executar  |  Esc fechar"/>
+              </StackPanel>
+            </Border>
+          </Grid>
+        </Border>
+
+        <!-- Andamento e log: recolhível; barra de progresso e status ficam sempre visíveis -->
+        <Border Grid.Row="1" Style="{DynamicResource Cartao}" Margin="0,12,0,0" Padding="12">
+          <Grid>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <Grid Grid.Row="0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="Andamento e log" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
+              <Button x:Name="BtnLogToggle" Grid.Column="1" Content="Recolher" Style="{DynamicResource BotaoSecundario}" Padding="10,3"
+                      ToolTip="Recolher ou expandir o log"/>
+            </Grid>
+            <TextBlock x:Name="TxtStatus" Grid.Row="1" Margin="0,6,0,0" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+            <Border Grid.Row="2" Height="6" Margin="0,8,0,0" CornerRadius="3" Background="{DynamicResource PanelDark}">
+              <ProgressBar x:Name="PrgExec" Height="6" Visibility="Collapsed" IsIndeterminate="False"
+                           Foreground="{DynamicResource Accent}" Background="{DynamicResource PanelDark}" BorderThickness="0"/>
+            </Border>
+            <Grid x:Name="PnlLog" Grid.Row="3" Margin="0,10,0,0">
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+              </Grid.RowDefinitions>
+              <WrapPanel Grid.Row="0" Margin="0,0,0,6">
+                <TextBlock Text="Mostrar:" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                <ComboBox x:Name="CboNivel" Width="92" DisplayMemberPath="Rotulo" Margin="0,0,6,0"/>
+                <Button x:Name="BtnCopiarLog" Content="Copiar" Style="{DynamicResource BotaoSecundario}" Padding="8,3" Margin="0,0,6,0"/>
+                <Button x:Name="BtnExportarLog" Content="Exportar .txt" Style="{DynamicResource BotaoSecundario}" Padding="8,3"/>
+              </WrapPanel>
+              <RichTextBox x:Name="TxtLog" Grid.Row="1" IsReadOnly="True" IsDocumentEnabled="False" MinHeight="60"
+                           Background="{DynamicResource PanelDark}" Foreground="{DynamicResource Ink}" BorderBrush="{DynamicResource BorderCtl}" BorderThickness="1"
+                           Padding="6,4" FontSize="{DynamicResource FSLog}"
+                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <RichTextBox.Resources>
+                  <Style TargetType="Paragraph"><Setter Property="Margin" Value="0"/></Style>
+                </RichTextBox.Resources>
+              </RichTextBox>
+            </Grid>
+          </Grid>
+        </Border>
+      </Grid>
+    </Grid>
   </Grid>
 </Window>
 '@
@@ -677,6 +882,15 @@ function Set-GuiTokens {
         if ($Tema[$k] -isnot [string]) { continue }   # só cores; Sombra (bool) é tratada abaixo
         try { $Recursos[$k] = $conv.ConvertFromString([string]$Tema[$k]) } catch { }
     }
+    # Barra superior: sempre no tom Grafite do tema Escuro (texto Branco Polar), nos dois temas.
+    # Alto contraste usa o próprio tema. Os valores vêm dos tokens, nunca de hex solto.
+    try {
+        $barra = if ($Tema['Nome'] -ne 'AltoContraste' -and $global:GuiTemas -and $global:GuiTemas['Escuro']) { $global:GuiTemas['Escuro'] } else { $Tema }
+        $Recursos['BarraBg']     = $conv.ConvertFromString([string]$barra['Bg'])
+        $Recursos['BarraInk']    = $conv.ConvertFromString([string]$barra['Ink'])
+        $Recursos['BarraMuted']  = $conv.ConvertFromString([string]$barra['Muted'])
+        $Recursos['BarraBorder'] = $conv.ConvertFromString([string]$barra['Border'])
+    } catch { }
     # Sombra do cartão (padrão v2 seção 3.6): leve no claro, nenhuma no escuro e no alto contraste.
     try {
         $ef = New-Object System.Windows.Media.Effects.DropShadowEffect
@@ -1207,46 +1421,108 @@ $global:GuiWorkerScript = {
 # Cartões de status (uma rotina por cartão)
 # ----------------------------------------------------------------------------
 function New-GuiCard {
-    param([string]$Rotina, [string]$Func, $Registro, $Tema, $Janela, $SelecionarAcao)
+    # Cartão de rotina completa: nome, selo Pronta/Na fila, descrição (2 linhas), última execução e o botão
+    # que adiciona ou tira a rotina da fila. $AlternarFila recebe a Função; clicar fora do botão abre a ação.
+    param([string]$Rotina, [string]$Func, $Registro, $Tema, $Janela, $SelecionarAcao, $Acao = $null, [bool]$NaFila = $false, [bool]$Oculta = $false, $AlternarFila = $null)
     $conv = New-Object System.Windows.Media.BrushConverter
     $card = New-Object System.Windows.Controls.Border
     $card.Style = $Janela.FindResource('Cartao')
-    $card.Width = 176
-    $card.Margin = '0,0,12,12'
+    $card.Width = 190
+    $card.Margin = '0,0,10,10'
     $card.Cursor = [System.Windows.Input.Cursors]::Hand
     $card.Tag = $Func
     $card.ToolTip = "Abrir a ação: $Func"
 
     $sp = New-Object System.Windows.Controls.StackPanel
+
+    # Linha do nome + selo (Pronta | Na fila)
+    $cab = New-Object System.Windows.Controls.Grid
+    foreach ($w in '*', 'Auto') {
+        $cd = New-Object System.Windows.Controls.ColumnDefinition
+        $cd.Width = if ($w -eq '*') { New-Object System.Windows.GridLength(1, [System.Windows.GridUnitType]::Star) } else { 'Auto' }
+        [void]$cab.ColumnDefinitions.Add($cd)
+    }
     $t1 = New-Object System.Windows.Controls.TextBlock
     $t1.Text = $Rotina
-    $t1.FontSize = 15
+    $t1.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'Ink')
+    $t1.FontSize = 14
     $t1.FontWeight = 'SemiBold'
-    [void]$sp.Children.Add($t1)
+    $t1.TextTrimming = 'CharacterEllipsis'
+    $t1.VerticalAlignment = 'Center'
+    [void]$cab.Children.Add($t1)
 
+    $selo = New-Object System.Windows.Controls.Border
+    $selo.CornerRadius = '10'   # selo em pílula (padrão v2)
+    $selo.Padding = '8,2'
+    $selo.Margin = '6,0,0,0'
+    $tSelo = New-Object System.Windows.Controls.TextBlock
+    $tSelo.FontSize = [double]$Janela.FindResource('FSCaps')
+    $tSelo.FontWeight = 'SemiBold'
+    if ($NaFila) {
+        $selo.Background = $Janela.FindResource('Accent')
+        $tSelo.Foreground = $Janela.FindResource('AccentInk')
+        $tSelo.Text = 'Na fila'
+    } else {
+        $selo.Background = $Janela.FindResource('PanelDark')
+        $tSelo.Foreground = $Janela.FindResource('Muted')
+        $tSelo.Text = 'Pronta'
+    }
+    $selo.Child = $tSelo
+    [System.Windows.Controls.Grid]::SetColumn($selo, 1)
+    [void]$cab.Children.Add($selo)
+    [void]$sp.Children.Add($cab)
+
+    # Descrição em até 2 linhas (o texto completo fica na dica)
+    $desc = New-Object System.Windows.Controls.TextBlock
+    $desc.Text = if ($Acao -and $Acao.Desc) { [string]$Acao.Desc } else { '' }
+    $desc.Foreground = $Janela.FindResource('Muted')
+    $desc.FontSize = [double]$Janela.FindResource('FSCaps')
+    $desc.TextWrapping = 'Wrap'
+    $desc.TextTrimming = 'CharacterEllipsis'
+    $desc.LineStackingStrategy = 'BlockLineHeight'
+    $desc.LineHeight = [double]$Janela.FindResource('FSCaps') * 1.4
+    $desc.MaxHeight = $desc.LineHeight * 2
+    $desc.Margin = '0,6,0,0'
+    if ($desc.Text) { $desc.ToolTip = $desc.Text }
+    [void]$sp.Children.Add($desc)
+
+    # Última execução e resultado (cor do nível), como antes
     $t2 = New-Object System.Windows.Controls.TextBlock
     $t2.Foreground = $Janela.FindResource('Muted')
-    $t2.Margin = '0,4,0,0'
-    $t2.Text = if ($Registro) { "Última: $($Registro.Quando)" } else { 'Nunca executada' }
+    $t2.FontSize = [double]$Janela.FindResource('FSCaps')
+    $t2.TextWrapping = 'Wrap'
+    $t2.Margin = '0,6,0,0'
+    $t2.MinHeight = [double]$Janela.FindResource('FSCaps') * 1.4 * 2   # duas linhas sempre: os botões dos cartões ficam alinhados
+    if ($Registro) {
+        [void]$t2.Inlines.Add((New-Object System.Windows.Documents.Run("Última: $($Registro.Quando)")))
+        [void]$t2.Inlines.Add((New-Object System.Windows.Documents.LineBreak))
+        $res = New-Object System.Windows.Documents.Run
+        $res.FontWeight = 'SemiBold'
+        switch ([string]$Registro.Resultado) {
+            'sucesso' { $res.Text = 'Sucesso'; $res.Foreground = $conv.ConvertFromString([string]$Tema.Sucesso) }
+            'aviso'   { $res.Text = 'Aviso';   $res.Foreground = $conv.ConvertFromString([string]$Tema.Aviso) }
+            'erro'    { $res.Text = 'Erro';    $res.Foreground = $conv.ConvertFromString([string]$Tema.Danger) }
+        }
+        if ($res.Text) { [void]$t2.Inlines.Add($res) }
+    } else {
+        $t2.Text = 'Nunca executada'
+    }
     [void]$sp.Children.Add($t2)
 
-    $badge = New-Object System.Windows.Controls.Border
-    $badge.CornerRadius = '12'   # selo em pílula (padrão v2)
-    $badge.Padding = '8,2'
-    $badge.Margin = '0,8,0,0'
-    $badge.HorizontalAlignment = 'Left'
-    $badge.Background = $Janela.FindResource('PanelDark')
-    $t3 = New-Object System.Windows.Controls.TextBlock
-    $t3.FontSize = 12
-    $t3.FontWeight = 'SemiBold'
-    switch ([string]$(if ($Registro) { $Registro.Resultado } else { '' })) {
-        'sucesso' { $t3.Text = 'Sucesso'; $t3.Foreground = $conv.ConvertFromString([string]$Tema.Sucesso); if ($Tema.SucessoSoft) { $badge.Background = $conv.ConvertFromString([string]$Tema.SucessoSoft) } }
-        'aviso'   { $t3.Text = 'Aviso';   $t3.Foreground = $conv.ConvertFromString([string]$Tema.Aviso);   if ($Tema.AvisoSoft)   { $badge.Background = $conv.ConvertFromString([string]$Tema.AvisoSoft) } }
-        'erro'    { $t3.Text = 'Erro';    $t3.Foreground = $conv.ConvertFromString([string]$Tema.Danger);  if ($Tema.DangerSoft)  { $badge.Background = $conv.ConvertFromString([string]$Tema.DangerSoft) } }
-        default   { $t3.Text = 'Sem registro'; $t3.Foreground = $Janela.FindResource('Muted') }
-    }
-    $badge.Child = $t3
-    [void]$sp.Children.Add($badge)
+    # Botão: adiciona à fila ou tira da fila (rotina oculta nas preferências não pode entrar)
+    $btn = New-Object System.Windows.Controls.Button
+    $btn.Style = $Janela.FindResource($(if ($NaFila) { 'BotaoPrimario' } else { 'BotaoSecundario' }))
+    $btn.Content = if ($NaFila) { 'Tirar da fila' } else { 'Adicionar à fila' }
+    $btn.Padding = '8,4'
+    $btn.Margin = '0,10,0,0'
+    $btn.IsEnabled = -not $Oculta
+    if ($Oculta) { $btn.ToolTip = 'Esta rotina está oculta nas preferências (Personalizar).' }
+    [System.Windows.Automation.AutomationProperties]::SetName($btn, "$(if ($NaFila) { 'Tirar da fila' } else { 'Adicionar à fila' }): $Rotina")
+    $btn.Add_Click({ param($s, $e)
+        try { & $AlternarFila $Func }
+        catch { Show-GuiHandlerError -Contexto 'Fila de rotinas' -ErroObj $_ }
+    }.GetNewClosure())
+    [void]$sp.Children.Add($btn)
     $card.Child = $sp
 
     # Hover do cartão (clicável): borda em Accent; ao sair volta à borda do estilo.
@@ -1276,7 +1552,6 @@ function Invoke-MaintenanceGuiWindow {
     $btnPers    = & $F 'BtnPersonalizar'
     $lstCat     = & $F 'LstCategorias'
     $lstAcoes   = & $F 'LstAcoes'
-    $txtAcaoResumo = & $F 'TxtAcaoResumo'
     $detTitulo  = & $F 'TxtDetTitulo'
     $detCat     = & $F 'TxtDetCat'
     $detFunc    = & $F 'TxtDetFunc'
@@ -1297,6 +1572,27 @@ function Invoke-MaintenanceGuiWindow {
     $btnMarcarTodas   = & $F 'BtnMarcarTodas'
     $btnDesmarcarTodas = & $F 'BtnDesmarcarTodas'
     $txtMarcadas      = & $F 'TxtMarcadas'
+    # Layout novo: barra superior, fila de execução, detalhe da ação e log recolhível.
+    $btnTema      = & $F 'BtnTema'
+    $txtBuscaDica = & $F 'TxtBuscaDica'
+    $txtAdmin     = & $F 'TxtAdmin'
+    $ptAdmin      = & $F 'PtAdmin'
+    $txtContagem  = & $F 'TxtContagem'
+    $txtListaVazia = & $F 'TxtListaVazia'
+    $pnlFila      = & $F 'PnlFila'
+    $txtFilaVazia = & $F 'TxtFilaVazia'
+    $txtFilaImplicita = & $F 'TxtFilaImplicita'
+    $btnLimparFila = & $F 'BtnLimparFila'
+    $txtDetVazio  = & $F 'TxtDetVazio'
+    $blocoDetalhe = & $F 'BlocoDetalhe'
+    $blocoParams  = & $F 'BlocoParams'
+    $txtParamsDica = & $F 'TxtParamsDica'
+    $avisoFila    = & $F 'AvisoFila'
+    $txtAvisoFila = & $F 'TxtAvisoFila'
+    $btnLogToggle = & $F 'BtnLogToggle'
+    $pnlLog       = & $F 'PnlLog'
+    $rowFila      = & $F 'RowFila'
+    $rowLog       = & $F 'RowLog'
 
     $tema = Set-GuiAppearance -Window $window -Prefs $prefs
 
@@ -1319,8 +1615,8 @@ function Invoke-MaintenanceGuiWindow {
     if ($prefs.JanelaLargura -and $prefs.JanelaAltura) {
         try {
             $areaUtil = [System.Windows.SystemParameters]::WorkArea
-            $window.Width  = [Math]::Max(860, [Math]::Min([double]$prefs.JanelaLargura, $areaUtil.Width))
-            $window.Height = [Math]::Max(600, [Math]::Min([double]$prefs.JanelaAltura, $areaUtil.Height))
+            $window.Width  = [Math]::Max(1000, [Math]::Min([double]$prefs.JanelaLargura, $areaUtil.Width))
+            $window.Height = [Math]::Max(640, [Math]::Min([double]$prefs.JanelaAltura, $areaUtil.Height))
             if ($null -ne $prefs.JanelaX -and $null -ne $prefs.JanelaY) {
                 $x = [double]$prefs.JanelaX
                 $y = [double]$prefs.JanelaY
@@ -1356,6 +1652,45 @@ function Invoke-MaintenanceGuiWindow {
     foreach ($f in $filtrosLog) { [void]$cboNivel.Items.Add($f) }
     $cboNivel.SelectedIndex = 0
 
+    # Log colorido por nível: o log é um RichTextBox, uma linha por parágrafo, com a cor do nível
+    # (erro, aviso, sucesso; info usa a cor do texto). Os pincéis ficam em cache por cor.
+    $st.PincelCache = @{}
+    $txtLog.Document.PagePadding = New-Object System.Windows.Thickness(0)
+    $txtLog.Document.Blocks.Clear()
+    $pincelHex = {
+        param([string]$Hex)
+        if (-not $st.PincelCache.ContainsKey($Hex)) {
+            $b = (New-Object System.Windows.Media.BrushConverter).ConvertFromString($Hex)
+            $b.Freeze()
+            $st.PincelCache[$Hex] = $b
+        }
+        return $st.PincelCache[$Hex]
+    }
+    $pincelLog = {
+        param([string]$Nivel)
+        $hex = switch ($Nivel) {
+            'erro'    { [string]$st.TemaAtual.Danger }
+            'aviso'   { [string]$st.TemaAtual.Aviso }
+            'sucesso' { [string]$st.TemaAtual.Sucesso }
+            default   { [string]$st.TemaAtual.Ink }
+        }
+        return (& $pincelHex $hex)
+    }
+    $escreverLinhaLog = {
+        param([string]$Nivel, [string]$Linha)
+        $par = New-Object System.Windows.Documents.Paragraph
+        $par.Margin = New-Object System.Windows.Thickness(0)
+        $run = New-Object System.Windows.Documents.Run($Linha)
+        $run.Foreground = & $pincelLog $Nivel
+        [void]$par.Inlines.Add($run)
+        [void]$txtLog.Document.Blocks.Add($par)
+    }
+    # Texto visível do log (filtro atual), usado em Copiar.
+    $textoLog = {
+        $faixa = New-Object System.Windows.Documents.TextRange($txtLog.Document.ContentStart, $txtLog.Document.ContentEnd)
+        return $faixa.Text.TrimEnd()
+    }
+
     # Adiciona linhas ao log: guarda tudo (para exportar) e mostra as que passam no filtro.
     $anexarLog = {
         param([string]$Texto, [string]$Nivel = '')
@@ -1363,55 +1698,224 @@ function Invoke-MaintenanceGuiWindow {
             if ([string]::IsNullOrWhiteSpace($linha)) { continue }
             $nv = if ($Nivel) { $Nivel } else { ConvertTo-GuiNivelLog -Linha $linha }
             $st.Linhas.Add([pscustomobject]@{ Nivel = $nv; Texto = $linha })
-            if ($st.FiltroNivel -eq 'todos' -or $st.FiltroNivel -eq $nv) { $txtLog.AppendText($linha + "`r`n") }
+            if ($st.FiltroNivel -eq 'todos' -or $st.FiltroNivel -eq $nv) { & $escreverLinhaLog $nv $linha }
         }
         if ($st.Prefs.AutoScrollLog) { $txtLog.ScrollToEnd() }
     }
 
-    # Redesenha o log inteiro (troca de filtro)
+    # Redesenha o log inteiro (troca de filtro ou de tema)
     $renderLog = {
-        $sb = New-Object System.Text.StringBuilder
+        $txtLog.Document.Blocks.Clear()
         foreach ($e in $st.Linhas) {
-            if ($st.FiltroNivel -eq 'todos' -or $e.Nivel -eq $st.FiltroNivel) { [void]$sb.AppendLine($e.Texto) }
+            if ($st.FiltroNivel -eq 'todos' -or $e.Nivel -eq $st.FiltroNivel) { & $escreverLinhaLog $e.Nivel $e.Texto }
         }
-        $txtLog.Text = $sb.ToString()
         $txtLog.ScrollToEnd()
     }
 
-    # Categorias (Todas + distintas, em ordem alfabética, exceto ocultas)
+    # Ações ocultas pelas preferências (categoria oculta ou "ocultar destrutivas"): não entram na lista nem na fila.
+    $acaoOculta = {
+        param($a)
+        return [bool]((@($st.Prefs.CategoriasOcultas) -contains $a.Cat) -or ($st.Prefs.OcultarDestrutivas -and $a.Destr))
+    }
+
+    # Categorias em chips (Todas + distintas, em ordem alfabética, exceto ocultas), cada uma com a contagem de ações.
+    # Cada item do ListBox é { Nome; Contagem }; o chip selecionado é o filtro da lista.
+    $catAtual = { $i = $lstCat.SelectedItem; if ($i) { [string]$i.Nome } else { '' } }
+    $selecionarCategoria = {
+        param([string]$Nome)
+        foreach ($i in $lstCat.Items) { if ($i.Nome -eq $Nome) { $lstCat.SelectedItem = $i; return $true } }
+        return $false
+    }
     $preencherCategorias = {
-        $sel = '' + $lstCat.SelectedItem
+        $sel = & $catAtual
+        $visiveis = @($catalogo | Where-Object { -not (& $acaoOculta $_) })
         $lstCat.Items.Clear()
-        [void]$lstCat.Items.Add('Todas')
-        $ocultas = @($st.Prefs.CategoriasOcultas)
+        [void]$lstCat.Items.Add([pscustomobject]@{ Nome = 'Todas'; Contagem = $visiveis.Count })
         foreach ($c in ($catalogo | Select-Object -ExpandProperty Cat -Unique | Sort-Object)) {
-            if ($ocultas -contains $c) { continue }
-            [void]$lstCat.Items.Add($c)
+            if (@($st.Prefs.CategoriasOcultas) -contains $c) { continue }
+            [void]$lstCat.Items.Add([pscustomobject]@{ Nome = $c; Contagem = @($visiveis | Where-Object { $_.Cat -eq $c }).Count })
         }
-        $lstCat.SelectedItem = if ($sel -and $lstCat.Items.Contains($sel)) {
-            $sel
-        } elseif (-not $sel -and $st.Prefs.UltimaCategoria -and $lstCat.Items.Contains($st.Prefs.UltimaCategoria)) {
-            $st.Prefs.UltimaCategoria
-        } else {
-            'Todas'
-        }
-        if (-not $lstCat.SelectedItem) { $lstCat.SelectedIndex = 0 }
+        $alvo = 'Todas'
+        if ($sel) { $alvo = $sel } elseif ($st.Prefs.UltimaCategoria) { $alvo = [string]$st.Prefs.UltimaCategoria }
+        if (-not (& $selecionarCategoria $alvo)) { [void](& $selecionarCategoria 'Todas') }
     }
     & $preencherCategorias
 
+    # Rolagem do mouse sobre as listas (que não rolam sozinhas) segue para a coluna principal.
+    $repassarRoda = [System.Windows.Input.MouseWheelEventHandler]{
+        param($s, $e)
+        if (-not $e.Handled -and $s.Parent) {
+            $e.Handled = $true
+            $ev = New-Object System.Windows.Input.MouseWheelEventArgs($e.MouseDevice, $e.Timestamp, $e.Delta)
+            $ev.RoutedEvent = [System.Windows.UIElement]::MouseWheelEvent
+            $ev.Source = $s
+            ([System.Windows.UIElement]$s.Parent).RaiseEvent($ev)
+        }
+    }
+    $lstAcoes.AddHandler([System.Windows.UIElement]::PreviewMouseWheelEvent, $repassarRoda)
+    $lstCat.AddHandler([System.Windows.UIElement]::PreviewMouseWheelEvent, $repassarRoda)
+
     # Filtro da lista de ações (busca + categoria + ocultas)
     # Estado de cada ação (marcada e resultado ✓/✗) guardado por Função, para sobreviver ao filtro.
+    # "Marcada" = está na fila de execução.
     $st.Marcados = @{}
     $st.Resultados = @{}
+    $st.StatusCache = $null
+
+    # Marca ou desmarca uma ação pela Função (visível ou não) e atualiza fila, cartões e botão.
+    $definirMarca = {
+        param([string]$Func, [bool]$Valor)
+        $st.Marcados[$Func] = $Valor
+        foreach ($it in $lstAcoes.Items) { if ($it.Acao.Func -eq $Func) { $it.Marcado = $Valor } }
+        & $atualizarMarcadas
+    }
+    $estaMarcada = {
+        param([string]$Func)
+        foreach ($it in $lstAcoes.Items) { if ($it.Acao.Func -eq $Func) { return [bool]$it.Marcado } }
+        return [bool]$st.Marcados[$Func]
+    }
+
+    # Fila efetiva: todas as ações marcadas (na ordem do catálogo, mesmo as que o filtro esconde); sem nenhuma
+    # marcada, a ação selecionada na lista (execução implícita, como sempre foi).
+    $filaEfetiva = {
+        foreach ($it in $lstAcoes.Items) { $st.Marcados[$it.Acao.Func] = [bool]$it.Marcado }
+        $itens = @($catalogo | Where-Object { $st.Marcados[$_.Func] -and -not (& $acaoOculta $_) })
+        $implicita = $false
+        if ($itens.Count -eq 0 -and $lstAcoes.SelectedItem) { $itens = @($lstAcoes.SelectedItem.Acao); $implicita = $true }
+        return @{ Itens = $itens; Implicita = $implicita }
+    }
+
+    # Desenha a coluna "Fila de execução": itens numerados, resultado ao vivo e botão para tirar da fila.
+    # Clicar num item da fila seleciona a ação para ajustar os parâmetros.
+    $renderFila = {
+        param($fe)
+        $pnlFila.Children.Clear()
+        $itens = @($fe.Itens)
+        $txtFilaVazia.Visibility = if ($itens.Count) { 'Collapsed' } else { 'Visible' }
+        $txtFilaImplicita.Visibility = if ($fe.Implicita) { 'Visible' } else { 'Collapsed' }
+        $cbDefinir = $definirMarca
+        $cbLista = $lstAcoes
+        $cbSelecionar = $selecionarNaFila
+        $impl = [bool]$fe.Implicita
+        $n = 0
+        foreach ($a in $itens) {
+            $n++
+            $func = [string]$a.Func
+            $linha = New-Object System.Windows.Controls.Border
+            $linha.SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, 'PanelDark')
+            $linha.SetResourceReference([System.Windows.Controls.Border]::BorderBrushProperty, 'Border')
+            $linha.BorderThickness = '1'
+            $linha.CornerRadius = '6'
+            $linha.Padding = '8,5,6,5'
+            $linha.Margin = '0,0,0,6'
+            $linha.Cursor = [System.Windows.Input.Cursors]::Hand
+            $linha.ToolTip = 'Clique para ver os detalhes e ajustar os parâmetros desta ação.'
+            $g = New-Object System.Windows.Controls.Grid
+            foreach ($w in 'Auto', '*', 'Auto', 'Auto') {
+                $cd = New-Object System.Windows.Controls.ColumnDefinition
+                $cd.Width = if ($w -eq '*') { New-Object System.Windows.GridLength(1, [System.Windows.GridUnitType]::Star) } else { 'Auto' }
+                [void]$g.ColumnDefinitions.Add($cd)
+            }
+            # Número da posição
+            $num = New-Object System.Windows.Controls.Border
+            $num.Width = 22; $num.Height = 22
+            $num.CornerRadius = '11'
+            $num.VerticalAlignment = 'Center'
+            $num.SetResourceReference([System.Windows.Controls.Border]::BackgroundProperty, 'AccentSoft')
+            $tn = New-Object System.Windows.Controls.TextBlock
+            $tn.Text = [string]$n
+            $tn.FontSize = [double]$window.FindResource('FSCaps')
+            $tn.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'Ink')
+            $tn.HorizontalAlignment = 'Center'; $tn.VerticalAlignment = 'Center'
+            $num.Child = $tn
+            [void]$g.Children.Add($num)
+            # Título
+            $tt = New-Object System.Windows.Controls.TextBlock
+            $tt.Text = [string]$a.Titulo
+            # Cor por referência de recurso: TextBlock criado em código, dentro de contêineres ainda soltos, não recebe o estilo implícito.
+            $tt.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'Ink')
+            $tt.TextWrapping = 'Wrap'
+            $tt.VerticalAlignment = 'Center'
+            $tt.Margin = '8,0,6,0'
+            [System.Windows.Controls.Grid]::SetColumn($tt, 1)
+            [void]$g.Children.Add($tt)
+            # Resultado da execução (… em andamento, ✓ ou ✗)
+            if ($st.Resultados.ContainsKey($func)) {
+                $res = $st.Resultados[$func]
+                $tr = New-Object System.Windows.Controls.TextBlock
+                $tr.Text = switch ([string]$res.Estado) { 'ok' { [string][char]0x2713 } 'erro' { [string][char]0x2717 } 'exec' { [string][char]0x2026 } default { '' } }
+                $tr.FontWeight = 'Bold'
+                $tr.VerticalAlignment = 'Center'
+                $tr.Margin = '0,0,6,0'
+                if ($res.Cor) { $tr.Foreground = & $pincelHex ([string]$res.Cor) }
+                [System.Windows.Controls.Grid]::SetColumn($tr, 2)
+                [void]$g.Children.Add($tr)
+            }
+            # Tirar da fila
+            $bx = New-Object System.Windows.Controls.Button
+            $bx.Style = $window.FindResource('BotaoSecundario')
+            $bx.Content = [string][char]0x00D7
+            $bx.Padding = '0'
+            $bx.MinWidth = 26
+            $bx.Height = 24
+            $bx.FontSize = 15
+            $bx.ToolTip = 'Tirar da fila'
+            [System.Windows.Automation.AutomationProperties]::SetName($bx, "Tirar da fila: $($a.Titulo)")
+            [System.Windows.Controls.Grid]::SetColumn($bx, 3)
+            $bx.Add_Click({ param($s, $e)
+                try {
+                    $e.Handled = $true
+                    if ($impl) { $cbLista.SelectedItem = $null } else { & $cbDefinir $func $false }
+                } catch { Show-GuiHandlerError -Contexto 'Tirar da fila' -ErroObj $_ }
+            }.GetNewClosure())
+            [void]$g.Children.Add($bx)
+            $linha.Child = $g
+            $linha.Add_MouseLeftButtonUp({ param($s, $e)
+                try { & $cbSelecionar $func } catch { Show-GuiHandlerError -Contexto 'Abrir ação da fila' -ErroObj $_ }
+            }.GetNewClosure())
+            [void]$pnlFila.Children.Add($linha)
+        }
+    }
+
+    # Atualiza tudo que depende da fila: contador, coluna da fila, aviso de destrutiva, parâmetros, botão Executar
+    # (vermelho/Perigoso quando há destrutiva) e os selos dos cartões de rotina.
     $atualizarMarcadas = {
         try {
-            $n = @($lstAcoes.Items | Where-Object { $_.Marcado }).Count
-            $txtMarcadas.Text = if ($n) { "$n marcada(s)" } else { '' }
-            if (-not $st.Handle) {
-                $btnExec.Content = if ($n) { "Executar ($n marcada$(if ($n -gt 1) { 's' }))" } else { 'Executar' }
-                $btnExec.IsEnabled = ($n -gt 0) -or ($null -ne $lstAcoes.SelectedItem)
+            $fe = & $filaEfetiva
+            $itens = @($fe.Itens)
+            $n = if ($fe.Implicita) { 0 } else { $itens.Count }
+            $txtMarcadas.Text = if ($n) { "$n na fila" } else { '' }
+            $btnLimparFila.IsEnabled = ($n -gt 0)
+            & $renderFila $fe
+            $temDestr = @($itens | Where-Object { $_.Destr }).Count -gt 0
+            if ($temDestr) {
+                $avisoFila.Visibility = 'Visible'
+                $txtAvisoFila.Text = if ($st.Prefs.ConfirmarDestrutivas) { 'A fila tem ação destrutiva. Será pedida uma confirmação antes de rodar.' } else { 'A fila tem ação destrutiva. A confirmação antes de rodar está desligada em Personalizar.' }
+            } else {
+                $avisoFila.Visibility = 'Collapsed'
             }
-        } catch { Show-GuiHandlerError -Contexto 'Contador de marcadas' -ErroObj $_ }
+            # Parâmetros e argumentos extras só valem para a ação selecionada que está na fila.
+            $selFunc = if ($st.Selecao) { [string]$st.Selecao.Func } else { '' }
+            $selNaFila = [bool]$selFunc -and (@($itens | Where-Object { $_.Func -eq $selFunc }).Count -gt 0)
+            $blocoParams.Visibility = if ($selNaFila) { 'Visible' } else { 'Collapsed' }
+            if (-not $st.Selecao) {
+                $txtParamsDica.Visibility = 'Collapsed'
+            } elseif (-not $selNaFila) {
+                $txtParamsDica.Text = 'Esta ação não está na fila. Adicione-a para ajustar parâmetros e argumentos.'
+                $txtParamsDica.Visibility = 'Visible'
+            } elseif ($itens.Count -gt 1) {
+                $txtParamsDica.Text = 'Os campos abaixo valem só para esta ação; as outras da fila usam os valores padrão.'
+                $txtParamsDica.Visibility = 'Visible'
+            } else {
+                $txtParamsDica.Visibility = 'Collapsed'
+            }
+            if (-not $st.Handle) {
+                $btnExec.Content = if ($n) { "Executar $n $(if ($n -gt 1) { 'ações' } else { 'ação' })" } else { 'Executar' }
+                $btnExec.IsEnabled = ($n -gt 0) -or ($null -ne $lstAcoes.SelectedItem)
+                $btnExec.Style = $window.FindResource($(if ($temDestr) { 'BotaoPerigoso' } else { 'BotaoPrimario' }))
+            }
+            & $renderCards
+        } catch { Show-GuiHandlerError -Contexto 'Atualizar fila' -ErroObj $_ }
     }
     $Refiltrar = {
         try {
@@ -1421,7 +1925,7 @@ function Invoke-MaintenanceGuiWindow {
                 if ($it.Estado -and $it.Estado -ne 'exec') { $st.Resultados[$it.Acao.Func] = @{ Estado = $it.Estado; Cor = $it.ResultadoCor } }
             }
             $termo = ('' + $txtBusca.Text).Trim().ToLower()
-            $cat = '' + $lstCat.SelectedItem
+            $cat = & $catAtual
             $lstAcoes.Items.Clear()
             foreach ($a in $catalogo) {
                 if ($cat -ne 'Todas' -and $a.Cat -ne $cat) { continue }
@@ -1446,37 +1950,76 @@ function Invoke-MaintenanceGuiWindow {
                 }
                 [void]$lstAcoes.Items.Add($item)
             }
+            $totalVisiveis = @($catalogo | Where-Object { -not (& $acaoOculta $_) }).Count
+            $txtContagem.Text = "$($lstAcoes.Items.Count) de $totalVisiveis ações"
+            $txtListaVazia.Visibility = if ($lstAcoes.Items.Count -eq 0) { 'Visible' } else { 'Collapsed' }
             $txtStatus.Text = "$($lstAcoes.Items.Count) ação(ões) listada(s)."
             & $atualizarMarcadas
         } catch { Show-GuiHandlerError -Contexto 'Filtrar ações' -ErroObj $_ }
     }
 
-    # Cartões de status
+    # Cartões das rotinas completas: largura ajustada à coluna (como "auto-fill" de grade) e selo Pronta/Na fila.
+    $ajustarCards = {
+        $larg = [double]$pnlCards.ActualWidth
+        if ($larg -le 0) { return }
+        $colunas = [Math]::Max(1, [Math]::Floor($larg / 180))
+        $w = [Math]::Floor($larg / $colunas) - 10
+        foreach ($c in $pnlCards.Children) { $c.Width = [Math]::Max(150, $w) }
+    }
+    $pnlCards.Add_SizeChanged({ param($s, $e) try { & $ajustarCards } catch { } })
+
+    # Adiciona ou tira da fila a ação da rotina (cartão)
+    $alternarRotina = {
+        param([string]$Func)
+        & $definirMarca $Func (-not (& $estaMarcada $Func))
+    }
+
     $renderCards = {
+        param([switch]$Recarregar)
+        if ($Recarregar -or $null -eq $st.StatusCache) { $st.StatusCache = Get-GuiStatus }
         $pnlCards.Children.Clear()
-        $statusAtual = Get-GuiStatus
+        $statusAtual = $st.StatusCache
         $rotinas = $st.Rotinas
         foreach ($rot in $rotinas.Keys) {
             $reg = $statusAtual[$rot]
-            [void]$pnlCards.Children.Add((New-GuiCard -Rotina $rot -Func $rotinas[$rot] -Registro $reg -Tema $st.TemaAtual -Janela $window -SelecionarAcao $selecionarAcao))
+            $func = [string]$rotinas[$rot]
+            $acao = $catalogo | Where-Object { $_.Func -eq $func } | Select-Object -First 1
+            $oculta = if ($acao) { [bool](& $acaoOculta $acao) } else { $false }
+            $naFila = (-not $oculta) -and [bool]$st.Marcados[$func]
+            [void]$pnlCards.Children.Add((New-GuiCard -Rotina $rot -Func $func -Registro $reg -Tema $st.TemaAtual -Janela $window -SelecionarAcao $selecionarAcao -Acao $acao -NaFila $naFila -Oculta $oculta -AlternarFila $alternarRotina))
         }
+        & $ajustarCards
     }
 
-    # Seleciona uma ação pela Função (usado pelos cartões)
+    # Seleciona uma ação pela Função (usado pelos cartões): limpa a busca, volta para "Todas" e rola até a linha.
     $selecionarAcao = {
         param([string]$Func)
         $txtBusca.Text = ''
-        $lstCat.SelectedItem = 'Todas'
+        [void](& $selecionarCategoria 'Todas')
         & $Refiltrar
         foreach ($item in $lstAcoes.Items) {
-            if ($item.Acao.Func -eq $Func) { $lstAcoes.SelectedItem = $item; $lstAcoes.ScrollIntoView($item); break }
+            if ($item.Acao.Func -eq $Func) {
+                $lstAcoes.SelectedItem = $item
+                $lstAcoes.UpdateLayout()
+                $cont = $lstAcoes.ItemContainerGenerator.ContainerFromItem($item)
+                if ($cont) { $cont.BringIntoView() }
+                break
+            }
         }
+    }
+    # Seleciona uma ação da fila: se estiver na lista atual só seleciona; senão usa o caminho dos cartões.
+    $selecionarNaFila = {
+        param([string]$Func)
+        foreach ($item in $lstAcoes.Items) {
+            if ($item.Acao.Func -eq $Func) { $lstAcoes.SelectedItem = $item; return }
+        }
+        & $selecionarAcao $Func
     }
 
     $txtBusca.Add_TextChanged({ param($s, $e) try { & $Refiltrar } catch { Show-GuiHandlerError -Contexto 'Busca' -ErroObj $_ } })
     $lstCat.Add_SelectionChanged({ param($s, $e) try { & $Refiltrar } catch { Show-GuiHandlerError -Contexto 'Trocar categoria' -ErroObj $_ } })
 
-    # Marcar / desmarcar todas as ações visíveis (lista filtrada). Qualquer CheckBox da lista dispara o contador.
+    # Adicionar / tirar da fila todas as ações visíveis (lista filtrada).
     $btnMarcarTodas.Add_Click({ param($s, $e)
         try { foreach ($it in $lstAcoes.Items) { $it.Marcado = $true }; & $atualizarMarcadas }
         catch { Show-GuiHandlerError -Contexto 'Marcar todas' -ErroObj $_ }
@@ -1485,14 +2028,31 @@ function Invoke-MaintenanceGuiWindow {
         try { foreach ($it in $lstAcoes.Items) { $it.Marcado = $false }; & $atualizarMarcadas }
         catch { Show-GuiHandlerError -Contexto 'Desmarcar todas' -ErroObj $_ }
     })
-    $manipuladorMarca = [System.Windows.RoutedEventHandler]{ param($s, $e)
-        try { & $atualizarMarcadas } catch { Show-GuiHandlerError -Contexto 'Marcar ação' -ErroObj $_ }
+    # Limpar a fila inteira (inclusive o que o filtro esconde)
+    $btnLimparFila.Add_Click({ param($s, $e)
+        try {
+            foreach ($k in @($st.Marcados.Keys)) { $st.Marcados[$k] = $false }
+            foreach ($it in $lstAcoes.Items) { $it.Marcado = $false }
+            & $atualizarMarcadas
+        } catch { Show-GuiHandlerError -Contexto 'Limpar fila' -ErroObj $_ }
+    })
+    # Botões Adicionar / Tirar da fila de cada linha da lista (Click sobe até o ListBox)
+    $manipuladorClique = [System.Windows.RoutedEventHandler]{ param($s, $e)
+        try {
+            $botao = $e.OriginalSource -as [System.Windows.Controls.Button]
+            if (-not $botao) { return }
+            $item = $botao.DataContext
+            if (-not $item -or $item.GetType().Name -ne 'GuiAcaoItem') { return }
+            $e.Handled = $true
+            $item.Marcado = -not $item.Marcado
+            if ($item.Marcado) { $lstAcoes.SelectedItem = $item }
+            & $atualizarMarcadas
+        } catch { Show-GuiHandlerError -Contexto 'Fila de ações' -ErroObj $_ }
     }
-    $lstAcoes.AddHandler([System.Windows.Controls.Primitives.ToggleButton]::CheckedEvent, $manipuladorMarca)
-    $lstAcoes.AddHandler([System.Windows.Controls.Primitives.ToggleButton]::UncheckedEvent, $manipuladorMarca)
+    $lstAcoes.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent, $manipuladorClique)
 
     & $Refiltrar
-    & $renderCards
+    & $renderCards -Recarregar
 
     # Log: nível inicial e troca de filtro
     $cboNivel.Add_SelectionChanged({ param($s, $e)
@@ -1656,17 +2216,18 @@ function Invoke-MaintenanceGuiWindow {
       try {
         $sel = $lstAcoes.SelectedItem
         if (-not $sel) {
-            $btnExec.IsEnabled = $false
-            $txtAcaoResumo.Text = 'Selecione uma ação à esquerda para ver o que ela faz.'
+            # Sem seleção: o detalhe anterior continua na tela (como antes); só a fila e o botão são recalculados.
+            & $atualizarMarcadas
             return
         }
         $a = $sel.Acao
         $st.Selecao = $a
+        $txtDetVazio.Visibility = 'Collapsed'
+        $blocoDetalhe.Visibility = 'Visible'
         $detTitulo.Text = $a.Titulo
         $detCat.Text = "Categoria: $($a.Cat)"
         $detFunc.Text = $a.Func + '()'
         $detDesc.Text = if ($a.Desc) { $a.Desc } else { 'Sem descrição disponível.' }
-        $txtAcaoResumo.Text = if ($a.Desc) { "$($a.Titulo): $($a.Desc)" } else { "$($a.Titulo): sem descrição disponível." }
         $detAviso.Text = if ($a.Destr) { 'Ação destrutiva. Confira o resumo antes de executar.' } else { '' }
         $txtExtra.Text = ''
         & $renderParams $a
@@ -1677,7 +2238,7 @@ function Invoke-MaintenanceGuiWindow {
             'Deixe em branco, a menos que saiba os parâmetros aceitos por esta função.'
         }
         $txtStatus.Text = ''
-        $btnExec.IsEnabled = $true
+        & $atualizarMarcadas
       } catch { Show-GuiHandlerError -Contexto 'Selecionar ação' -ErroObj $_ }
     })
 
@@ -1722,11 +2283,11 @@ function Invoke-MaintenanceGuiWindow {
         return @{ Splat = $splat; Extra = @(); Senhas = @() }
     }
 
-    # Monta a fila: as ações marcadas (na ordem da lista) ou, se nenhuma estiver marcada, a ação selecionada.
-    # A ação selecionada usa os parâmetros da tela; as outras usam os padrões da ação.
+    # Monta a fila: as ações da fila de execução (marcadas, na ordem do catálogo) ou, se nenhuma estiver
+    # marcada, a ação selecionada. A ação selecionada usa os parâmetros da tela; as outras usam os padrões da ação.
     $montarFila = {
         $fila = New-Object System.Collections.Generic.List[object]
-        $marcadas = @($lstAcoes.Items | Where-Object { $_.Marcado } | ForEach-Object { $_.Acao })
+        $marcadas = @((& $filaEfetiva).Itens)
         if ($marcadas.Count -eq 0 -and $st.Selecao) { $marcadas = @($st.Selecao) }
         foreach ($a in $marcadas) {
             $ehSelecionada = ($st.Selecao -and $a.Func -eq $st.Selecao.Func)
@@ -1748,6 +2309,7 @@ function Invoke-MaintenanceGuiWindow {
         foreach ($it in $lstAcoes.Items) {
             if ($it.Acao.Func -eq $Func) { $it.Definir($Estado, $Cor) }
         }
+        & $renderFila (& $filaEfetiva)   # mostra ✓, ✗ ou … ao lado do item na fila
     }
 
     # Encerra a fila: restaura botões e mostra o resultado geral.
@@ -1837,11 +2399,62 @@ function Invoke-MaintenanceGuiWindow {
                 $st.TemaAtual = Set-GuiAppearance -Window $window -Prefs $st.Prefs
                 & $preencherCategorias
                 & $Refiltrar
-                & $renderCards
+                & $renderCards -Recarregar
+                & $renderLog
+                & $atualizarBotaoTema
                 $txtStatus.Text = 'Preferências aplicadas.'
             }
         } catch { Show-GuiHandlerError -Contexto 'Abrir Personalizar' -ErroObj $_ }
     })
+
+    # Tema na barra superior: alterna entre Claro e Escuro (grava na preferência). Alto contraste só muda em Personalizar.
+    $atualizarBotaoTema = {
+        if ($st.TemaAtual.Nome -eq 'AltoContraste') {
+            $btnTema.Content = 'Alto contraste'
+            $btnTema.IsEnabled = $false
+            $btnTema.ToolTip = 'O alto contraste só muda em Personalizar.'
+        } else {
+            $btnTema.Content = if ($st.TemaAtual.Nome -eq 'Escuro') { 'Tema claro' } else { 'Tema escuro' }
+            $btnTema.IsEnabled = $true
+            $btnTema.ToolTip = 'Alternar entre tema claro e escuro'
+        }
+    }
+    & $atualizarBotaoTema
+    $btnTema.Add_Click({ param($s, $e)
+        try {
+            $st.Prefs.Tema = if ($st.TemaAtual.Nome -eq 'Escuro') { 'Claro' } else { 'Escuro' }
+            Save-GuiPrefs -Prefs $st.Prefs
+            $st.TemaAtual = Set-GuiAppearance -Window $window -Prefs $st.Prefs
+            & $renderCards -Recarregar
+            & $renderLog
+            & $atualizarMarcadas
+            & $atualizarBotaoTema
+        } catch { Show-GuiHandlerError -Contexto 'Alternar tema' -ErroObj $_ }
+    })
+
+    # Andamento e log recolhível: a barra de progresso e o status continuam visíveis.
+    $btnLogToggle.Add_Click({ param($s, $e)
+        try {
+            if ($pnlLog.Visibility -eq 'Visible') {
+                $pnlLog.Visibility = 'Collapsed'
+                $rowLog.MinHeight = 0
+                $rowLog.Height = [System.Windows.GridLength]::Auto
+                $btnLogToggle.Content = 'Expandir'
+            } else {
+                $pnlLog.Visibility = 'Visible'
+                $rowLog.MinHeight = 200
+                $rowLog.Height = New-Object System.Windows.GridLength(3, [System.Windows.GridUnitType]::Star)
+                $btnLogToggle.Content = 'Recolher'
+            }
+        } catch { Show-GuiHandlerError -Contexto 'Recolher log' -ErroObj $_ }
+    })
+
+    # Barra superior: dica da busca e indicação de administrador
+    $txtBuscaDica.Text = "Buscar entre $(@($catalogo).Count) ações (Ctrl+F)"
+    $ehAdmin = $false
+    try { $ehAdmin = [bool](Test-IsAdmin) } catch { }
+    $txtAdmin.Text = if ($ehAdmin) { "Administrador: $env:COMPUTERNAME" } else { "Sem permissão de administrador: $env:COMPUTERNAME" }
+    if (-not $ehAdmin) { $ptAdmin.SetResourceReference([System.Windows.Shapes.Shape]::FillProperty, 'Aviso') }
 
     # Mostra o comando equivalente (senhas ocultas) sem executar nada
     $btnVerComando.Add_Click({ param($s, $e)
@@ -1857,8 +2470,9 @@ function Invoke-MaintenanceGuiWindow {
     # Copiar log (texto visível no filtro atual)
     $btnCopiarLog.Add_Click({ param($s, $e)
         try {
-            if ($txtLog.Text) {
-                [System.Windows.Clipboard]::SetText($txtLog.Text)
+            $textoCopia = & $textoLog
+            if ($textoCopia) {
+                [System.Windows.Clipboard]::SetText($textoCopia)
                 $txtStatus.Text = 'Log copiado para a área de transferência.'
             }
         } catch { Show-GuiHandlerError -Contexto 'Copiar log' -ErroObj $_ }
@@ -1982,7 +2596,7 @@ function Invoke-MaintenanceGuiWindow {
             $rotina = Get-GuiRotinaPorFunc -Func $st.Acao.Func -Rotinas $st.Rotinas
             if ($rotina) {
                 Set-GuiRotinaStatus -Rotina $rotina -Resultado $resultado -Acao $st.Acao.Titulo
-                & $renderCards
+                & $renderCards -Recarregar
             }
             if ($resultado -eq 'erro') {
                 $st.FilaErros = [int]$st.FilaErros + 1
@@ -2023,7 +2637,7 @@ function Invoke-MaintenanceGuiWindow {
                 $st.Prefs.JanelaY = $window.Top
             }
             $st.Prefs.JanelaMaximizada = $maximizada
-            $st.Prefs.UltimaCategoria = '' + $lstCat.SelectedItem
+            $st.Prefs.UltimaCategoria = & $catAtual
             $st.Prefs.UltimaAcao = if ($st.Selecao) { $st.Selecao.Func } else { $null }
             Save-GuiPrefs -Prefs $st.Prefs
         } catch { }
@@ -2036,7 +2650,7 @@ function Invoke-MaintenanceGuiWindow {
         }
     }
 
-    & $anexarLog 'Interface gráfica iniciada. Selecione uma ação à esquerda ou um cartão de status.' 'info'
+    & $anexarLog 'Interface gráfica iniciada. Selecione uma ação no catálogo ou uma rotina completa.' 'info'
     [void]$window.ShowDialog()
 }
 
