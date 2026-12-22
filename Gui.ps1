@@ -555,7 +555,7 @@ $global:GuiEstilosXaml = @'
 $script:GuiXaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Script Supremo de Manutenção" Height="800" Width="1280"         WindowStartupLocation="CenterScreen" Background="{DynamicResource Bg}" FontFamily="Google Sans, Segoe UI">
+        Title="Script Supremo de Manutenção" Height="800" Width="1280" WindowStartupLocation="CenterScreen" Background="{DynamicResource Bg}" FontFamily="Google Sans, Segoe UI">
   <Grid>
     <Grid.RowDefinitions>
       <RowDefinition Height="52"/>
@@ -998,10 +998,11 @@ function New-GuiCheckBox {
 
 # Item da lista de ações (classe .NET para o binding TwoWay do CheckBox e a atualização da marca ✓/✗).
 # Add-Type só roda uma vez por sessão.
-if (-not ('GuiAcaoItem' -as [type])) {
+# O nome leva sufixo de versão (V2): uma sessão que já carregou a classe antiga (sem NomeAcessivel) não a reaproveita.
+if (-not ('GuiAcaoItemV2' -as [type])) {
     Add-Type -TypeDefinition @'
 using System.ComponentModel;
-public class GuiAcaoItem : INotifyPropertyChanged {
+public class GuiAcaoItemV2 : INotifyPropertyChanged {
     private bool _marcado;
     private string _marca = "", _titulo = "", _cor = "", _resultado = "", _resultadoCor = "";
     public object Acao { get; set; }
@@ -1765,6 +1766,22 @@ function Invoke-MaintenanceGuiWindow {
         return (@($linhas) -join "`r`n").TrimEnd()
     }
 
+    # Divide as linhas em parágrafos de no máximo 100 linhas (Tag = quantas linhas tem). Parágrafos pequenos deixam o corte
+    # do começo do log tirar um pedaço de cada vez: a tela fica entre ~900 e 1000 linhas, nunca despeja o log inteiro.
+    $paragrafosDoLog = {
+        param($Itens)
+        $lista = New-Object 'System.Collections.Generic.List[System.Windows.Documents.Block]'
+        for ($i = 0; $i -lt $Itens.Count; $i += 100) {
+            $fatia = $Itens.GetRange($i, [Math]::Min(100, $Itens.Count - $i))
+            $par = New-Object System.Windows.Documents.Paragraph
+            $par.Margin = $st.ZeroMargem
+            $par.Inlines.AddRange((& $runsDoLog $fatia))
+            $par.Tag = $fatia.Count
+            $lista.Add($par)
+        }
+        return ,$lista
+    }
+
     # Redesenha o log inteiro (troca de filtro ou de tema), limitado às últimas $st.LogMax linhas do filtro
     $renderLog = {
         $visiveis = New-Object 'System.Collections.Generic.List[object]'
@@ -1775,13 +1792,7 @@ function Invoke-MaintenanceGuiWindow {
         if ($inicio -gt 0) { $visiveis.RemoveRange(0, $inicio) }
         $doc = New-Object System.Windows.Documents.FlowDocument
         $doc.PagePadding = $st.ZeroMargem
-        if ($visiveis.Count) {
-            $par = New-Object System.Windows.Documents.Paragraph
-            $par.Margin = $st.ZeroMargem
-            $par.Inlines.AddRange((& $runsDoLog $visiveis))
-            $par.Tag = $visiveis.Count
-            $doc.Blocks.Add($par)
-        }
+        if ($visiveis.Count) { $doc.Blocks.AddRange((& $paragrafosDoLog $visiveis)) }
         $txtLog.Document = $doc
         $st.LogDesenhadas = $visiveis.Count
         & $avisoLog ($inicio -gt 0)
@@ -1801,7 +1812,7 @@ function Invoke-MaintenanceGuiWindow {
             if ($st.FiltroNivel -eq 'todos' -or $st.FiltroNivel -eq $nv) { $novos.Add($item) }
         }
         if ($novos.Count) {
-            # Cada chamada (um Tick do timer = uma rajada inteira) vira UM parágrafo no fim, com a contagem de linhas em Tag;
+            # Cada chamada (um Tick do timer = uma rajada inteira) entra no fim em parágrafos de até 100 linhas (contagem em Tag);
             # parágrafos antigos saem do começo enquanto passar do limite. O custo é proporcional à rajada, não ao log todo.
             $cortou = $false
             if ($novos.Count -gt $st.LogMax) {
@@ -1810,13 +1821,10 @@ function Invoke-MaintenanceGuiWindow {
                 $st.LogDesenhadas = 0
                 $cortou = $true
             }
-            $par = New-Object System.Windows.Documents.Paragraph
-            $par.Margin = $st.ZeroMargem
-            $par.Inlines.AddRange((& $runsDoLog $novos))
-            $par.Tag = $novos.Count
             $blocos = $txtLog.Document.Blocks
-            $blocos.Add($par)
+            $blocos.AddRange((& $paragrafosDoLog $novos))
             $st.LogDesenhadas = $st.LogDesenhadas + $novos.Count
+            # Tira do começo um parágrafo (até 100 linhas) por vez, só enquanto passar do limite
             while ($st.LogDesenhadas -gt $st.LogMax -and $blocos.Count -gt 1) {
                 $primeiro = $blocos.FirstBlock
                 $st.LogDesenhadas = $st.LogDesenhadas - [int]$primeiro.Tag
@@ -2123,8 +2131,9 @@ function Invoke-MaintenanceGuiWindow {
                         (([string]$a.Cat).ToLower().Contains($termo)))) { continue }
                 $cor = if ($a.Destr) { [string]$st.TemaAtual.Danger } else { [string]$st.TemaAtual.Ink }
                 $marca = if ($a.Destr) { [string][char]0x26A0 } else { [string][char]0x2022 }
-                $item = [GuiAcaoItem]::new()
-                $item.Titulo = $a.Titulo
+                $item = [GuiAcaoItemV2]::new()
+                # Título nulo ou vazio: mostra "(sem título)" em vez de uma linha em branco
+                $item.Titulo = if ([string]::IsNullOrWhiteSpace([string]$a.Titulo)) { '(sem título)' } else { [string]$a.Titulo }
                 $item.Marca = $marca
                 $item.Cor = $cor
                 $item.Acao = $a
@@ -2268,7 +2277,7 @@ function Invoke-MaintenanceGuiWindow {
             $botao = $e.OriginalSource -as [System.Windows.Controls.Button]
             if (-not $botao) { return }
             $item = $botao.DataContext
-            if (-not $item -or $item.GetType().Name -ne 'GuiAcaoItem') { return }
+            if (-not $item -or $item.GetType().Name -ne 'GuiAcaoItemV2') { return }
             $e.Handled = $true
             if ($st.Fila.Count -gt 0) { return }   # fila congelada durante a execução
             $item.Marcado = -not $item.Marcado
@@ -2907,16 +2916,34 @@ function Invoke-MaintenanceGuiWindow {
     # Fechar (X, Esc ou Alt+F4) com ação em andamento interromperia a função no meio (SFC, DISM...): pede confirmação.
     $window.Add_Closing({ param($s, $e)
         try {
+            # Reentrada: outro pedido de fechamento enquanto o diálogo de confirmação está aberto não empilha outro diálogo
+            if ($st.Fechando) { $e.Cancel = $true; return }
+            # Janela filha aberta (confirmação de destrutivas, Personalizar...): fechar a principal por baixo deixaria o
+            # ShowDialog da filha sem retorno. Traz a filha para a frente e não fecha.
+            if ($window.OwnedWindows.Count -gt 0) {
+                $e.Cancel = $true
+                [void]$window.OwnedWindows[0].Activate()
+                return
+            }
             if ($st.Handle -or $st.Fila.Count -gt 0) {
-                $ok = Show-GuiConfirmacao -Titulo 'Execução em andamento' -Texto "Há uma ação em execução. Fechar agora a interrompe no meio e pode deixar o Windows em estado incompleto.`n`nDeseja fechar mesmo assim?" -TextoBotao 'Fechar e interromper' -Perigosa $true -Tema $st.TemaAtual -Dono $window
+                $st.Fechando = $true
+                try {
+                    $ok = Show-GuiConfirmacao -Titulo 'Execução em andamento' -Texto "Há uma ação em execução. Fechar agora a interrompe no meio e pode deixar o Windows em estado incompleto.`n`nSe a ação estiver esperando uma resposta em outra janela, feche essa janela também.`n`nDeseja fechar mesmo assim?" -TextoBotao 'Fechar e interromper' -Perigosa $true -Tema $st.TemaAtual -Dono $window
+                } finally { $st.Fechando = $false }
                 if (-not $ok) { $e.Cancel = $true }
             }
         } catch { Show-GuiHandlerError -Contexto 'Fechar a janela' -ErroObj $_ }
     })
     $window.Add_Closed({ param($s, $e)
         try { $timer.Stop() } catch { }
-        try { if ($st.PS) { $st.PS.Dispose() } } catch { }
-        try { if ($st.Worker) { $st.Worker.Close(); $st.Worker.Dispose() } } catch { }
+        if ($st.PS -and $st.Handle -and -not $st.Handle.IsCompleted) {
+            # Ação ainda rodando (possivelmente parada numa janela do worker): Stop assíncrono. Dispose e Close esperariam o
+            # pipeline terminar e travariam a interface (~30 s) se ele estivesse bloqueado num diálogo.
+            try { [void]$st.PS.BeginStop($null, $null) } catch { Write-Verbose "Stop assíncrono falhou: $($_.Exception.Message)" }
+        } else {
+            try { if ($st.PS) { $st.PS.Dispose() } } catch { }
+            try { if ($st.Worker) { $st.Worker.Close(); $st.Worker.Dispose() } } catch { }
+        }
         try {
             $maximizada = ($window.WindowState -eq 'Maximized')
             if ($maximizada) {
