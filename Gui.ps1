@@ -275,7 +275,7 @@ function Get-GuiActionCatalog {
 # Rotinas dos cartões de status, na ordem alfabética do rótulo, a partir do catálogo já carregado.
 # Chave = rótulo do cartão (campo Cartao do catálogo); valor = Função.
 function Get-GuiRotinas {
-    param([Parameter(Mandatory)][object[]]$Catalogo)
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Catalogo)
     $rotinas = [ordered]@{}
     foreach ($a in ($Catalogo | Where-Object { $_.Cartao } | Sort-Object Cartao)) { $rotinas[$a.Cartao] = $a.Func }
     return $rotinas
@@ -396,6 +396,8 @@ $global:GuiEstilosXaml = @'
     <Setter Property="FontSize" Value="{DynamicResource FSBody}"/>
   </Style>
   <Style TargetType="ListBoxItem">
+    <!-- Nome para leitores de tela (UIA): a lista de ações usa GuiAcaoItem.NomeAcessivel; listas sem a propriedade ficam com o nome padrão. -->
+    <Setter Property="AutomationProperties.Name" Value="{Binding NomeAcessivel}"/>
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
     <Setter Property="Padding" Value="8,5"/>
     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -503,6 +505,7 @@ $global:GuiEstilosXaml = @'
   </Style>
   <!-- Chip de categoria (filtro do catálogo): pílula; selecionado em Accent com texto AccentInk. -->
   <Style x:Key="ChipCategoria" TargetType="ListBoxItem">
+    <Setter Property="AutomationProperties.Name" Value="{Binding NomeAcessivel}"/>
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
     <Setter Property="Margin" Value="0,0,6,6"/>
     <Setter Property="Padding" Value="12,4"/>
@@ -552,8 +555,7 @@ $global:GuiEstilosXaml = @'
 $script:GuiXaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Script Supremo de Manutenção" Height="800" Width="1280" MinWidth="1000" MinHeight="560"
-        WindowStartupLocation="CenterScreen" Background="{DynamicResource Bg}" FontFamily="Google Sans, Segoe UI">
+        Title="Script Supremo de Manutenção" Height="800" Width="1280"         WindowStartupLocation="CenterScreen" Background="{DynamicResource Bg}" FontFamily="Google Sans, Segoe UI">
   <Grid>
     <Grid.RowDefinitions>
       <RowDefinition Height="52"/>
@@ -1009,8 +1011,10 @@ public class GuiAcaoItem : INotifyPropertyChanged {
         if (h != null) h(this, new PropertyChangedEventArgs(nome));
     }
     public bool Marcado { get { return _marcado; } set { if (_marcado != value) { _marcado = value; Avisar("Marcado"); } } }
-    public string Marca { get { return _marca; } set { _marca = value; Avisar("Marca"); } }
-    public string Titulo { get { return _titulo; } set { _titulo = value; Avisar("Titulo"); } }
+    public string Marca { get { return _marca; } set { _marca = value; Avisar("Marca"); Avisar("NomeAcessivel"); } }
+    public string Titulo { get { return _titulo; } set { _titulo = value; Avisar("Titulo"); Avisar("NomeAcessivel"); } }
+    // Nome para leitores de tela: o título, com ", Destrutiva" quando a marca é o aviso (U+26A0).
+    public string NomeAcessivel { get { return _titulo + (_marca == "\u26A0" ? ", Destrutiva" : ""); } }
     public string Cor { get { return _cor; } set { _cor = value; Avisar("Cor"); } }
     // Resultado: "" (ainda não executada), "exec" (em execução), "ok" (✓) ou "erro" (✗).
     public string ResultadoTexto {
@@ -1329,7 +1333,7 @@ function Show-GuiPreferences {
     $chksCategorias = @{}
     $categoriasOcultasAtuais = @($Prefs.CategoriasOcultas)
     if ($Catalogo) {
-        foreach ($cat in ($Catalogo | Select-Object -ExpandProperty Cat -Unique | Sort-Object)) {
+        foreach ($cat in (@($Catalogo | ForEach-Object { [string]$_.Cat } | Where-Object { $_ } | Group-Object | ForEach-Object { $_.Name }) | Sort-Object)) {
             $chk = New-Object System.Windows.Controls.CheckBox
             $chk.Content = $cat
             $chk.IsChecked = ($categoriasOcultasAtuais -contains $cat)
@@ -1571,10 +1575,18 @@ function Set-GuiCardFila {
 # Monta e exibe a janela principal (deve rodar em thread STA).
 # ----------------------------------------------------------------------------
 function Invoke-MaintenanceGuiWindow {
-    $catalogo = Get-GuiActionCatalog | Sort-Object Cat, Titulo
+    # @(): catálogo vazio vira lista vazia (a janela abre com mensagem), nunca $null
+    $catalogo = @(Get-GuiActionCatalog | Sort-Object Cat, Titulo)
     $prefs = Get-GuiPrefs
 
     $window = [Windows.Markup.XamlReader]::Parse($script:GuiXaml)
+    # Tamanho mínimo limitado à área útil da tela (já em unidades independentes de DPI): em tela pequena ou com escala alta
+    # a janela nunca passa da área de trabalho. O layout vale a partir de ~900 px de largura (2 colunas de cartões).
+    $areaMin = [System.Windows.SystemParameters]::WorkArea
+    $window.MinWidth  = [Math]::Min(1000, $areaMin.Width)
+    $window.MinHeight = [Math]::Min(560, $areaMin.Height)
+    $window.Width  = [Math]::Min($window.Width,  $areaMin.Width)
+    $window.Height = [Math]::Min($window.Height, $areaMin.Height)
     [void]$window.Resources.MergedDictionaries.Add([System.Windows.Markup.XamlReader]::Parse($global:GuiEstilosXaml))
     $F = { param($n) $window.FindName($n) }
     $pnlCards   = & $F 'PnlCards'
@@ -1715,7 +1727,7 @@ function Invoke-MaintenanceGuiWindow {
     $avisoLog = {
         param([bool]$Truncado)
         if ($Truncado) {
-            $txtLogAviso.Text = "Mostrando as últimas $($st.LogMax) linhas deste filtro. O arquivo de log e o Exportar .txt têm tudo."
+            $txtLogAviso.Text = "Mostrando só as linhas mais recentes (cerca de $($st.LogMax)). O arquivo de log, o Copiar e o Exportar .txt têm tudo."
             $txtLogAviso.Visibility = 'Visible'
         } else {
             $txtLogAviso.Visibility = 'Collapsed'
@@ -1767,6 +1779,7 @@ function Invoke-MaintenanceGuiWindow {
             $par = New-Object System.Windows.Documents.Paragraph
             $par.Margin = $st.ZeroMargem
             $par.Inlines.AddRange((& $runsDoLog $visiveis))
+            $par.Tag = $visiveis.Count
             $doc.Blocks.Add($par)
         }
         $txtLog.Document = $doc
@@ -1788,15 +1801,29 @@ function Invoke-MaintenanceGuiWindow {
             if ($st.FiltroNivel -eq 'todos' -or $st.FiltroNivel -eq $nv) { $novos.Add($item) }
         }
         if ($novos.Count) {
-            if ($novos.Count -ge 100 -or ($st.LogDesenhadas + $novos.Count) -gt ($st.LogMax * 1.25)) {
-                & $renderLog
-            } else {
-                $par = New-Object System.Windows.Documents.Paragraph
-                $par.Margin = $st.ZeroMargem
-                $par.Inlines.AddRange((& $runsDoLog $novos))
-                $txtLog.Document.Blocks.Add($par)
-                $st.LogDesenhadas = $st.LogDesenhadas + $novos.Count
+            # Cada chamada (um Tick do timer = uma rajada inteira) vira UM parágrafo no fim, com a contagem de linhas em Tag;
+            # parágrafos antigos saem do começo enquanto passar do limite. O custo é proporcional à rajada, não ao log todo.
+            $cortou = $false
+            if ($novos.Count -gt $st.LogMax) {
+                $novos.RemoveRange(0, $novos.Count - $st.LogMax)
+                $txtLog.Document.Blocks.Clear()
+                $st.LogDesenhadas = 0
+                $cortou = $true
             }
+            $par = New-Object System.Windows.Documents.Paragraph
+            $par.Margin = $st.ZeroMargem
+            $par.Inlines.AddRange((& $runsDoLog $novos))
+            $par.Tag = $novos.Count
+            $blocos = $txtLog.Document.Blocks
+            $blocos.Add($par)
+            $st.LogDesenhadas = $st.LogDesenhadas + $novos.Count
+            while ($st.LogDesenhadas -gt $st.LogMax -and $blocos.Count -gt 1) {
+                $primeiro = $blocos.FirstBlock
+                $st.LogDesenhadas = $st.LogDesenhadas - [int]$primeiro.Tag
+                [void]$blocos.Remove($primeiro)
+                $cortou = $true
+            }
+            if ($cortou) { & $avisoLog $true }
         }
         if ($st.Prefs.AutoScrollLog) { $txtLog.ScrollToEnd() }
     }
@@ -1804,11 +1831,12 @@ function Invoke-MaintenanceGuiWindow {
     # Ações ocultas pelas preferências (categoria oculta ou "ocultar destrutivas"): não entram na lista nem na fila.
     # O conjunto é calculado uma vez por mudança de preferências (aqui e ao voltar de Personalizar), não por item a cada tecla.
     $recalcularOcultas = {
-        $cats = @($st.Prefs.CategoriasOcultas)
+        # Where-Object { $_ }: preferência nula vira @($null), e "contém $null" esconderia toda ação sem categoria
+        $cats = @($st.Prefs.CategoriasOcultas | Where-Object { $_ })
         $semDestr = [bool]$st.Prefs.OcultarDestrutivas
         $st.Ocultas = @{}
         foreach ($a in $catalogo) {
-            $st.Ocultas[[string]$a.Func] = [bool](($cats -contains $a.Cat) -or ($semDestr -and $a.Destr))
+            $st.Ocultas[[string]$a.Func] = [bool](([string]$a.Cat -and ($cats -contains [string]$a.Cat)) -or ($semDestr -and $a.Destr))
         }
         $st.TotalVisiveis = @($catalogo | Where-Object { -not $st.Ocultas[[string]$_.Func] }).Count
     }
@@ -1830,10 +1858,12 @@ function Invoke-MaintenanceGuiWindow {
         $sel = & $catAtual
         $visiveis = @($catalogo | Where-Object { -not (& $acaoOculta $_) })
         $lstCat.Items.Clear()
-        [void]$lstCat.Items.Add([pscustomobject]@{ Nome = 'Todas'; Contagem = $visiveis.Count })
-        foreach ($c in ($catalogo | Select-Object -ExpandProperty Cat -Unique | Sort-Object)) {
+        [void]$lstCat.Items.Add([pscustomobject]@{ Nome = 'Todas'; Contagem = $visiveis.Count; NomeAcessivel = "Todas, $($visiveis.Count) $(if ($visiveis.Count -eq 1) { 'ação' } else { 'ações' })" })
+        # Categorias agrupadas sem diferenciar maiúsculas de minúsculas (Group-Object), para não duplicar chips; Cat vazia só aparece em "Todas"
+        foreach ($c in (@($catalogo | ForEach-Object { [string]$_.Cat } | Where-Object { $_ } | Group-Object | ForEach-Object { $_.Name }) | Sort-Object)) {
             if (@($st.Prefs.CategoriasOcultas) -contains $c) { continue }
-            [void]$lstCat.Items.Add([pscustomobject]@{ Nome = $c; Contagem = @($visiveis | Where-Object { $_.Cat -eq $c }).Count })
+            $qtd = @($visiveis | Where-Object { [string]$_.Cat -eq $c }).Count
+            [void]$lstCat.Items.Add([pscustomobject]@{ Nome = $c; Contagem = $qtd; NomeAcessivel = "$c, $qtd $(if ($qtd -eq 1) { 'ação' } else { 'ações' })" })
         }
         $alvo = 'Todas'
         if ($sel) { $alvo = $sel } elseif ($st.Prefs.UltimaCategoria) { $alvo = [string]$st.Prefs.UltimaCategoria }
@@ -1910,6 +1940,12 @@ function Invoke-MaintenanceGuiWindow {
     # Clicar num item da fila seleciona a ação para ajustar os parâmetros.
     $renderFila = {
         param($fe)
+        # Só remonta quando a fila ou o estado dela mudaram (itens, resultado por ação, execução, tema): refiltrar a lista
+        # ou trocar a seleção não refazem os itens (uma fila de 20 ações levava 1 a 3 s por remontagem).
+        $chave = "$([bool]$fe.Executando)|$([bool]$fe.Implicita)|$($st.TemaAtual.Nome)|$($st.Prefs.Fonte)|" +
+            ((@($fe.Itens) | ForEach-Object { $f = [string]$_.Func; $r = $st.Resultados[$f]; "$f=$(if ($r) { $r.Estado })" }) -join ',')
+        if ($chave -ceq $st.FilaChave) { return }
+        $st.FilaChave = $chave
         # Guarda onde estava o foco do teclado dentro da fila, para devolvê-lo ao fim
         $focoFunc = $null; $focoIdx = 0
         $focado = [System.Windows.Input.Keyboard]::FocusedElement
@@ -2077,13 +2113,14 @@ function Invoke-MaintenanceGuiWindow {
             $st.Refiltrando = $true   # a troca de seleção causada pela limpeza da lista não precisa redesenhar a fila agora
             $lstAcoes.Items.Clear()
             foreach ($a in $catalogo) {
-                if ($cat -ne 'Todas' -and $a.Cat -ne $cat) { continue }
+                if ($cat -ne 'Todas' -and [string]$a.Cat -ne $cat) { continue }
                 if ($st.Ocultas[[string]$a.Func]) { continue }
+                # [string] em todos os campos: Desc ou Cat nulos no catálogo não derrubam a busca nem tiram a ação do filtro
                 if ($termo -and -not (
-                        ($a.Titulo.ToLower().Contains($termo)) -or
-                        ($a.Desc.ToLower().Contains($termo)) -or
-                        ($a.Func.ToLower().Contains($termo)) -or
-                        ($a.Cat.ToLower().Contains($termo)))) { continue }
+                        (([string]$a.Titulo).ToLower().Contains($termo)) -or
+                        (([string]$a.Desc).ToLower().Contains($termo)) -or
+                        (([string]$a.Func).ToLower().Contains($termo)) -or
+                        (([string]$a.Cat).ToLower().Contains($termo)))) { continue }
                 $cor = if ($a.Destr) { [string]$st.TemaAtual.Danger } else { [string]$st.TemaAtual.Ink }
                 $marca = if ($a.Destr) { [string][char]0x26A0 } else { [string][char]0x2022 }
                 $item = [GuiAcaoItem]::new()
@@ -2586,6 +2623,9 @@ function Invoke-MaintenanceGuiWindow {
             $ok = Show-GuiConfirmacao -Titulo 'Confirmar ações' -Texto $resumo -TextoBotao 'Executar' -Perigosa $true -Tema $st.TemaAtual -Dono $window
             if (-not $ok) { $txtStatus.Text = 'Execução cancelada.'; return }
         }
+        # Nova execução: zera os resultados (✓ ✗) da anterior, para não aparecerem na fila e na lista antes de rodar
+        $st.Resultados = @{}
+        foreach ($it in $lstAcoes.Items) { $it.Definir('', '') }
         $st.Fila = $fila
         $st.FilaIdx = 0
         $st.FilaTotal = $fila.Count
@@ -2864,6 +2904,15 @@ function Invoke-MaintenanceGuiWindow {
     })
     $timer.Start()
 
+    # Fechar (X, Esc ou Alt+F4) com ação em andamento interromperia a função no meio (SFC, DISM...): pede confirmação.
+    $window.Add_Closing({ param($s, $e)
+        try {
+            if ($st.Handle -or $st.Fila.Count -gt 0) {
+                $ok = Show-GuiConfirmacao -Titulo 'Execução em andamento' -Texto "Há uma ação em execução. Fechar agora a interrompe no meio e pode deixar o Windows em estado incompleto.`n`nDeseja fechar mesmo assim?" -TextoBotao 'Fechar e interromper' -Perigosa $true -Tema $st.TemaAtual -Dono $window
+                if (-not $ok) { $e.Cancel = $true }
+            }
+        } catch { Show-GuiHandlerError -Contexto 'Fechar a janela' -ErroObj $_ }
+    })
     $window.Add_Closed({ param($s, $e)
         try { $timer.Stop() } catch { }
         try { if ($st.PS) { $st.PS.Dispose() } } catch { }
@@ -2893,6 +2942,14 @@ function Invoke-MaintenanceGuiWindow {
         foreach ($item in $lstAcoes.Items) {
             if ($item.Acao.Func -eq $prefs.UltimaAcao) { $lstAcoes.SelectedItem = $item; break }
         }
+    }
+
+    # Catálogo vazio: a janela abre assim mesmo, com a explicação na lista, no status e no log.
+    if ($catalogo.Count -eq 0) {
+        $txtListaVazia.Text = 'O catálogo de ações está vazio. Atualize o script principal (MaintenanceColegio.ps1) e abra a interface de novo.'
+        $txtListaVazia.Visibility = 'Visible'
+        $txtStatus.Text = 'Nenhuma ação disponível: catálogo vazio.'
+        & $anexarLog '[Warning] O catálogo de ações veio vazio. Nada pode ser executado nesta janela.' 'aviso'
     }
 
     # Janela baixa (ex.: 1366x768 a 125%): o log abre recolhido para a fila e os parâmetros terem altura útil.
