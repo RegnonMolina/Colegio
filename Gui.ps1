@@ -519,14 +519,15 @@ $global:GuiEstilosXaml = @'
               <Setter TargetName="Raiz" Property="Background" Value="{DynamicResource PanelDark}"/>
               <Setter TargetName="Raiz" Property="BorderBrush" Value="{DynamicResource Accent}"/>
             </Trigger>
-            <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="Raiz" Property="BorderBrush" Value="{DynamicResource Ink}"/>
-              <Setter TargetName="Raiz" Property="BorderThickness" Value="2"/>
-            </Trigger>
             <Trigger Property="IsSelected" Value="True">
               <Setter TargetName="Raiz" Property="Background" Value="{DynamicResource Accent}"/>
               <Setter TargetName="Raiz" Property="BorderBrush" Value="{DynamicResource Accent}"/>
               <Setter Property="Foreground" Value="{DynamicResource AccentInk}"/>
+            </Trigger>
+            <!-- Foco por último: o chip selecionado também mostra o anel de foco. -->
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="Raiz" Property="BorderBrush" Value="{DynamicResource Ink}"/>
+              <Setter TargetName="Raiz" Property="BorderThickness" Value="2"/>
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -542,12 +543,6 @@ $global:GuiEstilosXaml = @'
     <!-- Sombra só no tema claro; no escuro a borda faz o trabalho (recurso CartaoEfeito, ver Set-GuiTokens). -->
     <Setter Property="Effect" Value="{DynamicResource CartaoEfeito}"/>
   </Style>
-  <Style x:Key="Divisor" TargetType="GridSplitter">
-    <Setter Property="Background" Value="{DynamicResource Border}"/>
-    <Style.Triggers>
-      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource Accent}"/></Trigger>
-    </Style.Triggers>
-  </Style>
 </ResourceDictionary>
 '@
 
@@ -557,7 +552,7 @@ $global:GuiEstilosXaml = @'
 $script:GuiXaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Script Supremo de Manutenção" Height="800" Width="1280" MinWidth="1000" MinHeight="640"
+        Title="Script Supremo de Manutenção" Height="800" Width="1280" MinWidth="1000" MinHeight="560"
         WindowStartupLocation="CenterScreen" Background="{DynamicResource Bg}" FontFamily="Google Sans, Segoe UI">
   <Grid>
     <Grid.RowDefinitions>
@@ -617,7 +612,7 @@ $script:GuiXaml = @'
         <ColumnDefinition Width="380"/>
       </Grid.ColumnDefinitions>
 
-      <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <ScrollViewer x:Name="ScrMain" Grid.Column="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Margin="20,20,10,20">
 
           <!-- Rotinas completas (cartões preenchidos em código) -->
@@ -672,8 +667,10 @@ $script:GuiXaml = @'
 
             <Border Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="8" Padding="4">
               <Grid>
-                <ListBox x:Name="LstAcoes" BorderThickness="0" Background="Transparent"
-                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                <!-- Rolagem própria (altura ajustada em código ao espaço da janela): a lista é virtualizada e só desenha as linhas visíveis. -->
+                <ListBox x:Name="LstAcoes" BorderThickness="0" Background="Transparent" Height="420"
+                         VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
                   <ListBox.ItemTemplate>
                     <DataTemplate>
                       <Border x:Name="Linha" BorderThickness="3,0,0,0" BorderBrush="Transparent" Padding="8,4,0,4">
@@ -696,9 +693,9 @@ $script:GuiXaml = @'
                           </Border>
                           <Grid Grid.Column="2" MinWidth="118" Margin="10,0,0,0" VerticalAlignment="Center">
                             <Button x:Name="BtnAdd" Content="Adicionar" Style="{DynamicResource BotaoSecundario}" Padding="8,3"
-                                    AutomationProperties.Name="{Binding Titulo}"/>
+                                    AutomationProperties.Name="{Binding Titulo, StringFormat='Adicionar à fila: {0}'}"/>
                             <Button x:Name="BtnTirar" Content="Tirar da fila" Style="{DynamicResource BotaoPrimario}" Padding="8,3" Visibility="Collapsed"
-                                    AutomationProperties.Name="{Binding Titulo}"/>
+                                    AutomationProperties.Name="{Binding Titulo, StringFormat='Tirar da fila: {0}'}"/>
                           </Grid>
                         </Grid>
                       </Border>
@@ -710,6 +707,11 @@ $script:GuiXaml = @'
                           <Setter TargetName="BtnAdd" Property="Visibility" Value="Collapsed"/>
                           <Setter TargetName="BtnTirar" Property="Visibility" Value="Visible"/>
                           <Setter TargetName="Linha" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                        </DataTrigger>
+                        <!-- Durante a execução a fila não pode mudar: o código marca a lista com Tag="exec". -->
+                        <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="exec">
+                          <Setter TargetName="BtnAdd" Property="IsEnabled" Value="False"/>
+                          <Setter TargetName="BtnTirar" Property="IsEnabled" Value="False"/>
                         </DataTrigger>
                       </DataTemplate.Triggers>
                     </DataTemplate>
@@ -726,15 +728,16 @@ $script:GuiXaml = @'
       <!-- Coluna lateral fixa: fila de execução e andamento/log -->
       <Grid Grid.Column="1" Margin="10,16,20,16">
         <Grid.RowDefinitions>
-          <RowDefinition x:Name="RowFila" Height="4*" MinHeight="250"/>
-          <RowDefinition x:Name="RowLog" Height="3*" MinHeight="200"/>
+          <RowDefinition Height="*" MinHeight="420"/>
+          <RowDefinition x:Name="RowLog" Height="Auto"/>
         </Grid.RowDefinitions>
 
         <Border Grid.Row="0" Style="{DynamicResource Cartao}" Padding="0">
           <Grid>
             <Grid.RowDefinitions>
               <RowDefinition Height="Auto"/>
-              <RowDefinition Height="*"/>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="*" MinHeight="110"/>
               <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
@@ -748,17 +751,22 @@ $script:GuiXaml = @'
                       ToolTip="Tirar todas as ações da fila"/>
             </Grid>
 
-            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-              <StackPanel Margin="14,0,14,10">
+            <!-- Itens da fila: altura limitada (rola por dentro) para sobrar espaço ao detalhe e aos parâmetros -->
+            <ScrollViewer Grid.Row="1" MaxHeight="128" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Margin="14,0,14,6">
                 <TextBlock x:Name="TxtFilaVazia" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"
                            Text="Escolha uma rotina ou ações do catálogo. Elas aparecem aqui, com parâmetros e confirmação, antes de rodar."/>
                 <TextBlock x:Name="TxtFilaImplicita" Visibility="Collapsed" Foreground="{DynamicResource Muted}" FontSize="{DynamicResource FSCaps}" TextWrapping="Wrap" Margin="0,0,0,6"
                            Text="Nada foi adicionado: Executar roda só a ação selecionada."/>
                 <StackPanel x:Name="PnlFila"/>
+              </StackPanel>
+            </ScrollViewer>
 
-                <TextBlock x:Name="TxtDetVazio" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,10,0,0"
+            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Margin="14,0,14,10">
+                <TextBlock x:Name="TxtDetVazio" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,4,0,0"
                            Text="Selecione uma ação no catálogo para ver o que ela faz."/>
-                <StackPanel x:Name="BlocoDetalhe" Visibility="Collapsed" Margin="0,8,0,0">
+                <StackPanel x:Name="BlocoDetalhe" Visibility="Collapsed" Margin="0,4,0,0">
                   <TextBlock Text="AÇÃO SELECIONADA" Style="{DynamicResource RotuloCaps}" Margin="0,0,0,4"/>
                   <TextBlock x:Name="TxtDetTitulo" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/>
                   <TextBlock x:Name="TxtDetCat" Foreground="{DynamicResource Muted}" Margin="0,2,0,0"/>
@@ -780,14 +788,14 @@ $script:GuiXaml = @'
               </StackPanel>
             </ScrollViewer>
 
-            <Border Grid.Row="2" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="14,10,14,12">
+            <Border Grid.Row="3" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="14,8,14,10">
               <StackPanel>
-                <Border x:Name="AvisoFila" Visibility="Collapsed" Background="{DynamicResource AvisoSoft}" CornerRadius="6" Padding="10,8" Margin="0,0,0,10">
+                <Border x:Name="AvisoFila" Visibility="Collapsed" Background="{DynamicResource AvisoSoft}" CornerRadius="6" Padding="10,6" Margin="0,0,0,8">
                   <TextBlock x:Name="TxtAvisoFila" Foreground="{DynamicResource Aviso}" TextWrapping="Wrap" FontSize="{DynamicResource FSCaps}"/>
                 </Border>
                 <Button x:Name="BtnExecutar" Content="Executar" Style="{DynamicResource BotaoPrimario}" Height="40" IsEnabled="False"/>
-                <TextBlock x:Name="TxtAtalhos" Margin="0,8,0,0" Foreground="{DynamicResource Muted}" FontSize="{DynamicResource FSCaps}" TextWrapping="Wrap"
-                           Text="Ctrl+F buscar  |  Enter executar  |  Esc fechar"/>
+                <TextBlock x:Name="TxtAtalhos" Margin="0,6,0,0" Foreground="{DynamicResource Muted}" FontSize="{DynamicResource FSCaps}" TextWrapping="Wrap"
+                           Text="Ctrl+F buscar  |  Ctrl+Enter executar  |  Esc fechar"/>
               </StackPanel>
             </Border>
           </Grid>
@@ -819,15 +827,17 @@ $script:GuiXaml = @'
             <Grid x:Name="PnlLog" Grid.Row="3" Margin="0,10,0,0">
               <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
               </Grid.RowDefinitions>
+              <TextBlock x:Name="TxtLogAviso" Grid.Row="1" Visibility="Collapsed" Foreground="{DynamicResource Muted}" FontSize="{DynamicResource FSCaps}" TextWrapping="Wrap" Margin="0,0,0,4"/>
               <WrapPanel Grid.Row="0" Margin="0,0,0,6">
                 <TextBlock Text="Mostrar:" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                 <ComboBox x:Name="CboNivel" Width="92" DisplayMemberPath="Rotulo" Margin="0,0,6,0"/>
                 <Button x:Name="BtnCopiarLog" Content="Copiar" Style="{DynamicResource BotaoSecundario}" Padding="8,3" Margin="0,0,6,0"/>
                 <Button x:Name="BtnExportarLog" Content="Exportar .txt" Style="{DynamicResource BotaoSecundario}" Padding="8,3"/>
               </WrapPanel>
-              <RichTextBox x:Name="TxtLog" Grid.Row="1" IsReadOnly="True" IsDocumentEnabled="False" MinHeight="60"
+              <RichTextBox x:Name="TxtLog" Grid.Row="2" Height="150" IsReadOnly="True" IsUndoEnabled="False" IsDocumentEnabled="False" MinHeight="60"
                            Background="{DynamicResource PanelDark}" Foreground="{DynamicResource Ink}" BorderBrush="{DynamicResource BorderCtl}" BorderThickness="1"
                            Padding="6,4" FontSize="{DynamicResource FSLog}"
                            VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -890,7 +900,10 @@ function Set-GuiTokens {
         $Recursos['BarraInk']    = $conv.ConvertFromString([string]$barra['Ink'])
         $Recursos['BarraMuted']  = $conv.ConvertFromString([string]$barra['Muted'])
         $Recursos['BarraBorder'] = $conv.ConvertFromString([string]$barra['Border'])
-    } catch { }
+    } catch {
+        # Tema sem alguma chave (ex.: diálogo chamado com tema parcial): a barra fica com as cores herdadas e a janela segue funcionando.
+        try { Write-Log "Aviso: tokens da barra superior não aplicados: $($_.Exception.Message)" -Type Warning } catch { Write-Verbose 'Write-Log indisponível neste runspace.' }
+    }
     # Sombra do cartão (padrão v2 seção 3.6): leve no claro, nenhuma no escuro e no alto contraste.
     try {
         $ef = New-Object System.Windows.Media.Effects.DropShadowEffect
@@ -1458,16 +1471,7 @@ function New-GuiCard {
     $tSelo = New-Object System.Windows.Controls.TextBlock
     $tSelo.FontSize = [double]$Janela.FindResource('FSCaps')
     $tSelo.FontWeight = 'SemiBold'
-    if ($NaFila) {
-        $selo.Background = $Janela.FindResource('Accent')
-        $tSelo.Foreground = $Janela.FindResource('AccentInk')
-        $tSelo.Text = 'Na fila'
-    } else {
-        $selo.Background = $Janela.FindResource('PanelDark')
-        $tSelo.Foreground = $Janela.FindResource('Muted')
-        $tSelo.Text = 'Pronta'
-    }
-    $selo.Child = $tSelo
+    $selo.Child = $tSelo   # cor e texto vêm de Set-GuiCardFila, no fim
     [System.Windows.Controls.Grid]::SetColumn($selo, 1)
     [void]$cab.Children.Add($selo)
     [void]$sp.Children.Add($cab)
@@ -1511,13 +1515,8 @@ function New-GuiCard {
 
     # Botão: adiciona à fila ou tira da fila (rotina oculta nas preferências não pode entrar)
     $btn = New-Object System.Windows.Controls.Button
-    $btn.Style = $Janela.FindResource($(if ($NaFila) { 'BotaoPrimario' } else { 'BotaoSecundario' }))
-    $btn.Content = if ($NaFila) { 'Tirar da fila' } else { 'Adicionar à fila' }
     $btn.Padding = '8,4'
     $btn.Margin = '0,10,0,0'
-    $btn.IsEnabled = -not $Oculta
-    if ($Oculta) { $btn.ToolTip = 'Esta rotina está oculta nas preferências (Personalizar).' }
-    [System.Windows.Automation.AutomationProperties]::SetName($btn, "$(if ($NaFila) { 'Tirar da fila' } else { 'Adicionar à fila' }): $Rotina")
     $btn.Add_Click({ param($s, $e)
         try { & $AlternarFila $Func }
         catch { Show-GuiHandlerError -Contexto 'Fila de rotinas' -ErroObj $_ }
@@ -1534,7 +1533,35 @@ function New-GuiCard {
         try { & $SelecionarAcao ([string]$s.Tag) }
         catch { Show-GuiHandlerError -Contexto 'Abrir ação pelo cartão' -ErroObj $_ }
     }.GetNewClosure())
+    Set-GuiCardFila -Card $card -NaFila $NaFila -Oculta $Oculta -Janela $Janela
     return $card
+}
+
+# Atualiza no lugar o selo (Pronta | Na fila) e o botão de um cartão de rotina, sem remontar o cartão
+# (o foco do teclado fica onde estava). Estrutura do cartão: [0] cabeçalho (nome, selo), ..., [último] botão.
+function Set-GuiCardFila {
+    param($Card, [bool]$NaFila, [bool]$Oculta, $Janela, [bool]$Travada = $false)
+    $sp = $Card.Child
+    $cab = $sp.Children[0]
+    $selo = $cab.Children[1]
+    $tSelo = $selo.Child
+    $btn = $sp.Children[$sp.Children.Count - 1]
+    $rotina = [string]$cab.Children[0].Text
+    if ($NaFila) {
+        $selo.Background = $Janela.FindResource('Accent')
+        $tSelo.Foreground = $Janela.FindResource('AccentInk')
+        $tSelo.Text = 'Na fila'
+    } else {
+        $selo.Background = $Janela.FindResource('PanelDark')
+        $tSelo.Foreground = $Janela.FindResource('Muted')
+        $tSelo.Text = 'Pronta'
+    }
+    $verbo = if ($NaFila) { 'Tirar da fila' } else { 'Adicionar à fila' }
+    $btn.Style = $Janela.FindResource($(if ($NaFila) { 'BotaoPrimario' } else { 'BotaoSecundario' }))
+    $btn.Content = $verbo
+    $btn.IsEnabled = (-not $Oculta) -and (-not $Travada)
+    $btn.ToolTip = if ($Oculta) { 'Esta rotina está oculta nas preferências (Personalizar).' } elseif ($Travada) { 'A fila não pode mudar durante a execução.' } else { $null }
+    [System.Windows.Automation.AutomationProperties]::SetName($btn, "${verbo}: $rotina")
 }
 
 # ----------------------------------------------------------------------------
@@ -1591,8 +1618,8 @@ function Invoke-MaintenanceGuiWindow {
     $txtAvisoFila = & $F 'TxtAvisoFila'
     $btnLogToggle = & $F 'BtnLogToggle'
     $pnlLog       = & $F 'PnlLog'
-    $rowFila      = & $F 'RowFila'
-    $rowLog       = & $F 'RowLog'
+    $scrMain     = & $F 'ScrMain'
+    $txtLogAviso  = & $F 'TxtLogAviso'
 
     $tema = Set-GuiAppearance -Window $window -Prefs $prefs
 
@@ -1652,9 +1679,14 @@ function Invoke-MaintenanceGuiWindow {
     foreach ($f in $filtrosLog) { [void]$cboNivel.Items.Add($f) }
     $cboNivel.SelectedIndex = 0
 
-    # Log colorido por nível: o log é um RichTextBox, uma linha por parágrafo, com a cor do nível
-    # (erro, aviso, sucesso; info usa a cor do texto). Os pincéis ficam em cache por cor.
+    # Log colorido por nível: o log é um RichTextBox. As linhas seguidas do mesmo nível formam um único Run (cor do nível:
+    # erro, aviso, sucesso; info usa a cor do texto); criar um Run/Paragraph por linha custava ~1 ms cada. Os pincéis ficam em cache por cor.
+    # Só as últimas $st.LogMax linhas do filtro ficam desenhadas (a lista completa continua em $st.Linhas,
+    # no arquivo de log e na exportação). O documento novo é montado fora da tela e trocado de uma vez.
     $st.PincelCache = @{}
+    $st.LogMax = 1000
+    $st.LogDesenhadas = 0
+    $st.ZeroMargem = New-Object System.Windows.Thickness(0)
     $txtLog.Document.PagePadding = New-Object System.Windows.Thickness(0)
     $txtLog.Document.Blocks.Clear()
     $pincelHex = {
@@ -1666,24 +1698,47 @@ function Invoke-MaintenanceGuiWindow {
         }
         return $st.PincelCache[$Hex]
     }
-    $pincelLog = {
-        param([string]$Nivel)
-        $hex = switch ($Nivel) {
-            'erro'    { [string]$st.TemaAtual.Danger }
-            'aviso'   { [string]$st.TemaAtual.Aviso }
-            'sucesso' { [string]$st.TemaAtual.Sucesso }
-            default   { [string]$st.TemaAtual.Ink }
+    $pincelsNivel = {
+        return @{
+            erro    = (& $pincelHex ([string]$st.TemaAtual.Danger))
+            aviso   = (& $pincelHex ([string]$st.TemaAtual.Aviso))
+            sucesso = (& $pincelHex ([string]$st.TemaAtual.Sucesso))
+            info    = (& $pincelHex ([string]$st.TemaAtual.Ink))
         }
-        return (& $pincelHex $hex)
     }
-    $escreverLinhaLog = {
-        param([string]$Nivel, [string]$Linha)
-        $par = New-Object System.Windows.Documents.Paragraph
-        $par.Margin = New-Object System.Windows.Thickness(0)
-        $run = New-Object System.Windows.Documents.Run($Linha)
-        $run.Foreground = & $pincelLog $Nivel
-        [void]$par.Inlines.Add($run)
-        [void]$txtLog.Document.Blocks.Add($par)
+    # Aviso "mostrando as últimas N" (só aparece quando o filtro tem mais linhas que o limite).
+    $avisoLog = {
+        param([bool]$Truncado)
+        if ($Truncado) {
+            $txtLogAviso.Text = "Mostrando as últimas $($st.LogMax) linhas deste filtro. O arquivo de log e o Exportar .txt têm tudo."
+            $txtLogAviso.Visibility = 'Visible'
+        } else {
+            $txtLogAviso.Visibility = 'Collapsed'
+        }
+    }
+    # Converte uma lista de { Nivel; Texto } em Runs (um por sequência de linhas do mesmo nível, linhas separadas por quebra).
+    $runsDoLog = {
+        param($Itens)
+        $pb = & $pincelsNivel
+        $runs = New-Object 'System.Collections.Generic.List[System.Windows.Documents.Inline]'
+        $buf = New-Object System.Text.StringBuilder
+        $atual = $null
+        $fechar = {
+            $b = $pb[$atual]; if (-not $b) { $b = $pb['info'] }
+            $r = [System.Windows.Documents.Run]::new($buf.ToString())
+            $r.Foreground = $b
+            $runs.Add($r)
+            [void]$buf.Clear()
+        }
+        foreach ($it in $Itens) {
+            $nv = [string]$it.Nivel
+            if ($null -ne $atual -and $nv -ne $atual) { [void]$buf.Append("`n"); & $fechar }
+            elseif ($buf.Length) { [void]$buf.Append("`n") }
+            [void]$buf.Append([string]$it.Texto)
+            $atual = $nv
+        }
+        if ($buf.Length) { & $fechar }
+        return ,$runs
     }
     # Texto visível do log (filtro atual), usado em Copiar.
     $textoLog = {
@@ -1691,31 +1746,69 @@ function Invoke-MaintenanceGuiWindow {
         return $faixa.Text.TrimEnd()
     }
 
+    # Redesenha o log inteiro (troca de filtro ou de tema), limitado às últimas $st.LogMax linhas do filtro
+    $renderLog = {
+        $visiveis = New-Object 'System.Collections.Generic.List[object]'
+        foreach ($e in $st.Linhas) {
+            if ($st.FiltroNivel -eq 'todos' -or $e.Nivel -eq $st.FiltroNivel) { $visiveis.Add($e) }
+        }
+        $inicio = [Math]::Max(0, $visiveis.Count - $st.LogMax)
+        if ($inicio -gt 0) { $visiveis.RemoveRange(0, $inicio) }
+        $doc = New-Object System.Windows.Documents.FlowDocument
+        $doc.PagePadding = $st.ZeroMargem
+        if ($visiveis.Count) {
+            $par = New-Object System.Windows.Documents.Paragraph
+            $par.Margin = $st.ZeroMargem
+            $par.Inlines.AddRange((& $runsDoLog $visiveis))
+            $doc.Blocks.Add($par)
+        }
+        $txtLog.Document = $doc
+        $st.LogDesenhadas = $visiveis.Count
+        & $avisoLog ($inicio -gt 0)
+        $txtLog.ScrollToEnd()
+    }
+
     # Adiciona linhas ao log: guarda tudo (para exportar) e mostra as que passam no filtro.
+    # Poucas linhas entram como um parágrafo novo no fim; lote grande ou excesso do limite refaz o log inteiro.
     $anexarLog = {
         param([string]$Texto, [string]$Nivel = '')
+        $novos = New-Object 'System.Collections.Generic.List[object]'
         foreach ($linha in ($Texto -split "`r?`n")) {
             if ([string]::IsNullOrWhiteSpace($linha)) { continue }
             $nv = if ($Nivel) { $Nivel } else { ConvertTo-GuiNivelLog -Linha $linha }
-            $st.Linhas.Add([pscustomobject]@{ Nivel = $nv; Texto = $linha })
-            if ($st.FiltroNivel -eq 'todos' -or $st.FiltroNivel -eq $nv) { & $escreverLinhaLog $nv $linha }
+            $item = [pscustomobject]@{ Nivel = $nv; Texto = $linha }
+            $st.Linhas.Add($item)
+            if ($st.FiltroNivel -eq 'todos' -or $st.FiltroNivel -eq $nv) { $novos.Add($item) }
+        }
+        if ($novos.Count) {
+            if ($novos.Count -ge 100 -or ($st.LogDesenhadas + $novos.Count) -gt ($st.LogMax * 1.25)) {
+                & $renderLog
+            } else {
+                $par = New-Object System.Windows.Documents.Paragraph
+                $par.Margin = $st.ZeroMargem
+                $par.Inlines.AddRange((& $runsDoLog $novos))
+                $txtLog.Document.Blocks.Add($par)
+                $st.LogDesenhadas = $st.LogDesenhadas + $novos.Count
+            }
         }
         if ($st.Prefs.AutoScrollLog) { $txtLog.ScrollToEnd() }
     }
 
-    # Redesenha o log inteiro (troca de filtro ou de tema)
-    $renderLog = {
-        $txtLog.Document.Blocks.Clear()
-        foreach ($e in $st.Linhas) {
-            if ($st.FiltroNivel -eq 'todos' -or $e.Nivel -eq $st.FiltroNivel) { & $escreverLinhaLog $e.Nivel $e.Texto }
-        }
-        $txtLog.ScrollToEnd()
-    }
-
     # Ações ocultas pelas preferências (categoria oculta ou "ocultar destrutivas"): não entram na lista nem na fila.
+    # O conjunto é calculado uma vez por mudança de preferências (aqui e ao voltar de Personalizar), não por item a cada tecla.
+    $recalcularOcultas = {
+        $cats = @($st.Prefs.CategoriasOcultas)
+        $semDestr = [bool]$st.Prefs.OcultarDestrutivas
+        $st.Ocultas = @{}
+        foreach ($a in $catalogo) {
+            $st.Ocultas[[string]$a.Func] = [bool](($cats -contains $a.Cat) -or ($semDestr -and $a.Destr))
+        }
+        $st.TotalVisiveis = @($catalogo | Where-Object { -not $st.Ocultas[[string]$_.Func] }).Count
+    }
+    & $recalcularOcultas
     $acaoOculta = {
         param($a)
-        return [bool]((@($st.Prefs.CategoriasOcultas) -contains $a.Cat) -or ($st.Prefs.OcultarDestrutivas -and $a.Destr))
+        return [bool]$st.Ocultas[[string]$a.Func]
     }
 
     # Categorias em chips (Todas + distintas, em ordem alfabética, exceto ocultas), cada uma com a contagem de ações.
@@ -1752,7 +1845,7 @@ function Invoke-MaintenanceGuiWindow {
             ([System.Windows.UIElement]$s.Parent).RaiseEvent($ev)
         }
     }
-    $lstAcoes.AddHandler([System.Windows.UIElement]::PreviewMouseWheelEvent, $repassarRoda)
+    # (A lista de ações tem rolagem própria e virtualizada; só os chips repassam a roda.)
     $lstCat.AddHandler([System.Windows.UIElement]::PreviewMouseWheelEvent, $repassarRoda)
 
     # Filtro da lista de ações (busca + categoria + ocultas)
@@ -1765,6 +1858,7 @@ function Invoke-MaintenanceGuiWindow {
     # Marca ou desmarca uma ação pela Função (visível ou não) e atualiza fila, cartões e botão.
     $definirMarca = {
         param([string]$Func, [bool]$Valor)
+        if ($st.Fila.Count -gt 0) { return }   # durante a execução a fila não muda
         $st.Marcados[$Func] = $Valor
         foreach ($it in $lstAcoes.Items) { if ($it.Acao.Func -eq $Func) { $it.Marcado = $Valor } }
         & $atualizarMarcadas
@@ -1782,13 +1876,41 @@ function Invoke-MaintenanceGuiWindow {
         $itens = @($catalogo | Where-Object { $st.Marcados[$_.Func] -and -not (& $acaoOculta $_) })
         $implicita = $false
         if ($itens.Count -eq 0 -and $lstAcoes.SelectedItem) { $itens = @($lstAcoes.SelectedItem.Acao); $implicita = $true }
-        return @{ Itens = $itens; Implicita = $implicita }
+        return @{ Itens = $itens; Implicita = $implicita; Executando = $false }
+    }
+
+    # O que o painel da fila desenha: durante a execução, o que realmente roda ($st.Fila, congelada ao clicar em
+    # Executar); fora dela, a fila efetiva (marcadas, ou a ação selecionada).
+    $filaVisivel = {
+        if ($st.Fila.Count -gt 0) {
+            return @{ Itens = @($st.Fila | ForEach-Object { $_.Acao }); Implicita = $false; Executando = $true }
+        }
+        return (& $filaEfetiva)
+    }
+
+    # Foco: depois de remontar a fila, volta ao botão equivalente (mesma ação; se ela saiu, o item que ocupou o lugar).
+    $focarBotaoFila = {
+        param([string]$Func, [int]$Indice)
+        $botoes = @($pnlFila.Children | ForEach-Object { $_.Child.Children | Where-Object { $_ -is [System.Windows.Controls.Button] } })
+        if ($botoes.Count -eq 0) { return $false }
+        $alvo = $botoes | Where-Object { [string]$_.Tag -eq "fila:$Func" } | Select-Object -First 1
+        if (-not $alvo) { $alvo = $botoes[[Math]::Min([Math]::Max($Indice, 0), $botoes.Count - 1)] }
+        if ($alvo.IsEnabled) { $pnlFila.UpdateLayout(); return [bool]$alvo.Focus() }
+        return $false
     }
 
     # Desenha a coluna "Fila de execução": itens numerados, resultado ao vivo e botão para tirar da fila.
     # Clicar num item da fila seleciona a ação para ajustar os parâmetros.
     $renderFila = {
         param($fe)
+        # Guarda onde estava o foco do teclado dentro da fila, para devolvê-lo ao fim
+        $focoFunc = $null; $focoIdx = 0
+        $focado = [System.Windows.Input.Keyboard]::FocusedElement
+        if ($focado -is [System.Windows.Controls.Button] -and ([string]$focado.Tag) -like 'fila:*') {
+            $focoFunc = ([string]$focado.Tag).Substring(5)
+            for ($k = 0; $k -lt $pnlFila.Children.Count; $k++) { if ($pnlFila.Children[$k].Child.Children -contains $focado) { $focoIdx = $k; break } }
+        }
+        $emExec = [bool]$fe.Executando
         $pnlFila.Children.Clear()
         $itens = @($fe.Itens)
         $txtFilaVazia.Visibility = if ($itens.Count) { 'Collapsed' } else { 'Visible' }
@@ -1859,7 +1981,9 @@ function Invoke-MaintenanceGuiWindow {
             $bx.MinWidth = 26
             $bx.Height = 24
             $bx.FontSize = 15
-            $bx.ToolTip = 'Tirar da fila'
+            $bx.ToolTip = if ($emExec) { 'A fila não pode mudar durante a execução.' } else { 'Tirar da fila' }
+            $bx.IsEnabled = -not $emExec
+            $bx.Tag = "fila:$func"
             [System.Windows.Automation.AutomationProperties]::SetName($bx, "Tirar da fila: $($a.Titulo)")
             [System.Windows.Controls.Grid]::SetColumn($bx, 3)
             $bx.Add_Click({ param($s, $e)
@@ -1875,17 +1999,32 @@ function Invoke-MaintenanceGuiWindow {
             }.GetNewClosure())
             [void]$pnlFila.Children.Add($linha)
         }
+        if ($focoFunc) { [void](& $focarBotaoFila $focoFunc $focoIdx) }
+    }
+
+    # Atualiza no lugar (sem remontar) selo e botão de cada cartão de rotina conforme a fila, as preferências e a execução.
+    $atualizarSelosCards = {
+        $trava = $st.Fila.Count -gt 0
+        foreach ($c in $pnlCards.Children) {
+            $f = [string]$c.Tag
+            $oculta = [bool]$st.Ocultas[$f]
+            Set-GuiCardFila -Card $c -NaFila ((-not $oculta) -and [bool]$st.Marcados[$f]) -Oculta $oculta -Travada $trava -Janela $window
+        }
     }
 
     # Atualiza tudo que depende da fila: contador, coluna da fila, aviso de destrutiva, parâmetros, botão Executar
     # (vermelho/Perigoso quando há destrutiva) e os selos dos cartões de rotina.
     $atualizarMarcadas = {
         try {
-            $fe = & $filaEfetiva
+            $fe = & $filaVisivel
+            $emExec = [bool]$fe.Executando
             $itens = @($fe.Itens)
             $n = if ($fe.Implicita) { 0 } else { $itens.Count }
             $txtMarcadas.Text = if ($n) { "$n na fila" } else { '' }
-            $btnLimparFila.IsEnabled = ($n -gt 0)
+            $btnLimparFila.IsEnabled = ($n -gt 0) -and -not $emExec
+            $btnMarcarTodas.IsEnabled = -not $emExec
+            $btnDesmarcarTodas.IsEnabled = -not $emExec
+            $lstAcoes.Tag = if ($emExec) { 'exec' } else { $null }   # o modelo das linhas desliga Adicionar/Tirar
             & $renderFila $fe
             $temDestr = @($itens | Where-Object { $_.Destr }).Count -gt 0
             if ($temDestr) {
@@ -1897,11 +2036,12 @@ function Invoke-MaintenanceGuiWindow {
             # Parâmetros e argumentos extras só valem para a ação selecionada que está na fila.
             $selFunc = if ($st.Selecao) { [string]$st.Selecao.Func } else { '' }
             $selNaFila = [bool]$selFunc -and (@($itens | Where-Object { $_.Func -eq $selFunc }).Count -gt 0)
-            $blocoParams.Visibility = if ($selNaFila) { 'Visible' } else { 'Collapsed' }
+            # Parâmetros e "Ver comando equivalente" aparecem para a ação selecionada, esteja ou não na fila (como antes do redesenho).
+            $blocoParams.Visibility = 'Visible'
             if (-not $st.Selecao) {
                 $txtParamsDica.Visibility = 'Collapsed'
-            } elseif (-not $selNaFila) {
-                $txtParamsDica.Text = 'Esta ação não está na fila. Adicione-a para ajustar parâmetros e argumentos.'
+            } elseif (-not $selNaFila -and $n -gt 0) {
+                $txtParamsDica.Text = 'Esta ação não está na fila: os campos abaixo só valem se você adicioná-la. As da fila usam os valores padrão.'
                 $txtParamsDica.Visibility = 'Visible'
             } elseif ($itens.Count -gt 1) {
                 $txtParamsDica.Text = 'Os campos abaixo valem só para esta ação; as outras da fila usam os valores padrão.'
@@ -1909,12 +2049,12 @@ function Invoke-MaintenanceGuiWindow {
             } else {
                 $txtParamsDica.Visibility = 'Collapsed'
             }
-            if (-not $st.Handle) {
+            if (-not $emExec -and -not $st.Handle) {
                 $btnExec.Content = if ($n) { "Executar $n $(if ($n -gt 1) { 'ações' } else { 'ação' })" } else { 'Executar' }
                 $btnExec.IsEnabled = ($n -gt 0) -or ($null -ne $lstAcoes.SelectedItem)
                 $btnExec.Style = $window.FindResource($(if ($temDestr) { 'BotaoPerigoso' } else { 'BotaoPrimario' }))
             }
-            & $renderCards
+            & $atualizarSelosCards
         } catch { Show-GuiHandlerError -Contexto 'Atualizar fila' -ErroObj $_ }
     }
     $Refiltrar = {
@@ -1925,12 +2065,13 @@ function Invoke-MaintenanceGuiWindow {
                 if ($it.Estado -and $it.Estado -ne 'exec') { $st.Resultados[$it.Acao.Func] = @{ Estado = $it.Estado; Cor = $it.ResultadoCor } }
             }
             $termo = ('' + $txtBusca.Text).Trim().ToLower()
+            $st.TermoAplicado = $termo
             $cat = & $catAtual
+            $st.Refiltrando = $true   # a troca de seleção causada pela limpeza da lista não precisa redesenhar a fila agora
             $lstAcoes.Items.Clear()
             foreach ($a in $catalogo) {
                 if ($cat -ne 'Todas' -and $a.Cat -ne $cat) { continue }
-                if (@($st.Prefs.CategoriasOcultas) -contains $a.Cat) { continue }
-                if ($st.Prefs.OcultarDestrutivas -and $a.Destr) { continue }
+                if ($st.Ocultas[[string]$a.Func]) { continue }
                 if ($termo -and -not (
                         ($a.Titulo.ToLower().Contains($termo)) -or
                         ($a.Desc.ToLower().Contains($termo)) -or
@@ -1938,7 +2079,7 @@ function Invoke-MaintenanceGuiWindow {
                         ($a.Cat.ToLower().Contains($termo)))) { continue }
                 $cor = if ($a.Destr) { [string]$st.TemaAtual.Danger } else { [string]$st.TemaAtual.Ink }
                 $marca = if ($a.Destr) { [string][char]0x26A0 } else { [string][char]0x2022 }
-                $item = New-Object GuiAcaoItem
+                $item = [GuiAcaoItem]::new()
                 $item.Titulo = $a.Titulo
                 $item.Marca = $marca
                 $item.Cor = $cor
@@ -1950,12 +2091,13 @@ function Invoke-MaintenanceGuiWindow {
                 }
                 [void]$lstAcoes.Items.Add($item)
             }
-            $totalVisiveis = @($catalogo | Where-Object { -not (& $acaoOculta $_) }).Count
+            $st.Refiltrando = $false
+            $totalVisiveis = $st.TotalVisiveis
             $txtContagem.Text = "$($lstAcoes.Items.Count) de $totalVisiveis ações"
             $txtListaVazia.Visibility = if ($lstAcoes.Items.Count -eq 0) { 'Visible' } else { 'Collapsed' }
             $txtStatus.Text = "$($lstAcoes.Items.Count) ação(ões) listada(s)."
             & $atualizarMarcadas
-        } catch { Show-GuiHandlerError -Contexto 'Filtrar ações' -ErroObj $_ }
+        } catch { $st.Refiltrando = $false; Show-GuiHandlerError -Contexto 'Filtrar ações' -ErroObj $_ }
     }
 
     # Cartões das rotinas completas: largura ajustada à coluna (como "auto-fill" de grade) e selo Pronta/Na fila.
@@ -1966,7 +2108,7 @@ function Invoke-MaintenanceGuiWindow {
         $w = [Math]::Floor($larg / $colunas) - 10
         foreach ($c in $pnlCards.Children) { $c.Width = [Math]::Max(150, $w) }
     }
-    $pnlCards.Add_SizeChanged({ param($s, $e) try { & $ajustarCards } catch { } })
+    $pnlCards.Add_SizeChanged({ param($s, $e) try { & $ajustarCards } catch { Show-GuiHandlerError -Contexto 'Ajustar cartões' -ErroObj $_ } })
 
     # Adiciona ou tira da fila a ação da rotina (cartão)
     $alternarRotina = {
@@ -1974,9 +2116,16 @@ function Invoke-MaintenanceGuiWindow {
         & $definirMarca $Func (-not (& $estaMarcada $Func))
     }
 
+    # Remonta os cartões. Só é chamado quando muda o que o cartão mostra (catálogo/status, tema, preferências);
+    # marcar ou tirar da fila usa $atualizarSelosCards (no lugar). Devolve o foco ao botão do mesmo cartão.
     $renderCards = {
         param([switch]$Recarregar)
         if ($Recarregar -or $null -eq $st.StatusCache) { $st.StatusCache = Get-GuiStatus }
+        $focoFunc = $null
+        $focado = [System.Windows.Input.Keyboard]::FocusedElement
+        if ($focado -is [System.Windows.Controls.Button] -and $focado.Parent -is [System.Windows.Controls.StackPanel] -and $pnlCards.Children -contains $focado.Parent.Parent) {
+            $focoFunc = [string]$focado.Parent.Parent.Tag
+        }
         $pnlCards.Children.Clear()
         $statusAtual = $st.StatusCache
         $rotinas = $st.Rotinas
@@ -1984,11 +2133,17 @@ function Invoke-MaintenanceGuiWindow {
             $reg = $statusAtual[$rot]
             $func = [string]$rotinas[$rot]
             $acao = $catalogo | Where-Object { $_.Func -eq $func } | Select-Object -First 1
-            $oculta = if ($acao) { [bool](& $acaoOculta $acao) } else { $false }
+            $oculta = [bool]$st.Ocultas[$func]
             $naFila = (-not $oculta) -and [bool]$st.Marcados[$func]
             [void]$pnlCards.Children.Add((New-GuiCard -Rotina $rot -Func $func -Registro $reg -Tema $st.TemaAtual -Janela $window -SelecionarAcao $selecionarAcao -Acao $acao -NaFila $naFila -Oculta $oculta -AlternarFila $alternarRotina))
         }
+        & $atualizarSelosCards
         & $ajustarCards
+        if ($focoFunc) {
+            $pnlCards.UpdateLayout()
+            $novo = $pnlCards.Children | Where-Object { [string]$_.Tag -eq $focoFunc } | Select-Object -First 1
+            if ($novo) { [void]$novo.Child.Children[$novo.Child.Children.Count - 1].Focus() }
+        }
     }
 
     # Seleciona uma ação pela Função (usado pelos cartões): limpa a busca, volta para "Todas" e rola até a linha.
@@ -2016,7 +2171,19 @@ function Invoke-MaintenanceGuiWindow {
         & $selecionarAcao $Func
     }
 
-    $txtBusca.Add_TextChanged({ param($s, $e) try { & $Refiltrar } catch { Show-GuiHandlerError -Contexto 'Busca' -ErroObj $_ } })
+    # Busca com atraso de 200 ms: digitar rápido refiltra uma vez só, ao parar (cada refiltro refaz a lista inteira).
+    # O termo já aplicado fica em $st.TermoAplicado, então um refiltro direto (cartões, categoria) não é repetido pelo atraso.
+    $timerBusca = New-Object System.Windows.Threading.DispatcherTimer
+    $timerBusca.Interval = [TimeSpan]::FromMilliseconds(200)
+    $timerBusca.Add_Tick({ param($s, $e)
+        try {
+            $s.Stop()
+            if ((('' + $txtBusca.Text).Trim().ToLower()) -ne $st.TermoAplicado) { & $Refiltrar }
+        } catch { Show-GuiHandlerError -Contexto 'Busca' -ErroObj $_ }
+    })
+    $txtBusca.Add_TextChanged({ param($s, $e)
+        try { $timerBusca.Stop(); $timerBusca.Start() } catch { Show-GuiHandlerError -Contexto 'Busca' -ErroObj $_ }
+    })
     $lstCat.Add_SelectionChanged({ param($s, $e) try { & $Refiltrar } catch { Show-GuiHandlerError -Contexto 'Trocar categoria' -ErroObj $_ } })
 
     # Adicionar / tirar da fila todas as ações visíveis (lista filtrada).
@@ -2036,6 +2203,18 @@ function Invoke-MaintenanceGuiWindow {
             & $atualizarMarcadas
         } catch { Show-GuiHandlerError -Contexto 'Limpar fila' -ErroObj $_ }
     })
+    # Primeiro descendente visual de um tipo (usado para achar o ContentPresenter do modelo de uma linha)
+    $acharDescendente = {
+        param($Raiz, [type]$Tipo)
+        $n = [System.Windows.Media.VisualTreeHelper]::GetChildrenCount($Raiz)
+        for ($i = 0; $i -lt $n; $i++) {
+            $f = [System.Windows.Media.VisualTreeHelper]::GetChild($Raiz, $i)
+            if ($Tipo.IsInstanceOfType($f)) { return $f }
+            $r = & $acharDescendente $f $Tipo
+            if ($r) { return $r }
+        }
+        return $null
+    }
     # Botões Adicionar / Tirar da fila de cada linha da lista (Click sobe até o ListBox)
     $manipuladorClique = [System.Windows.RoutedEventHandler]{ param($s, $e)
         try {
@@ -2044,9 +2223,21 @@ function Invoke-MaintenanceGuiWindow {
             $item = $botao.DataContext
             if (-not $item -or $item.GetType().Name -ne 'GuiAcaoItem') { return }
             $e.Handled = $true
+            if ($st.Fila.Count -gt 0) { return }   # fila congelada durante a execução
             $item.Marcado = -not $item.Marcado
             if ($item.Marcado) { $lstAcoes.SelectedItem = $item }
             & $atualizarMarcadas
+            # O botão clicado some (Adicionar vira Tirar da fila e vice-versa): o foco vai para o botão equivalente da mesma linha.
+            $cont = $lstAcoes.ItemContainerGenerator.ContainerFromItem($item)
+            if ($cont) {
+                $cont.UpdateLayout()
+                $nomeAlvo = if ($item.Marcado) { 'BtnTirar' } else { 'BtnAdd' }
+                $apres = & $acharDescendente $cont ([System.Windows.Controls.ContentPresenter])
+                if ($apres -and $apres.ContentTemplate) {
+                    $alvo = $apres.ContentTemplate.FindName($nomeAlvo, $apres)
+                    if ($alvo) { [void]$alvo.Focus() }
+                }
+            }
         } catch { Show-GuiHandlerError -Contexto 'Fila de ações' -ErroObj $_ }
     }
     $lstAcoes.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent, $manipuladorClique)
@@ -2214,6 +2405,7 @@ function Invoke-MaintenanceGuiWindow {
 
     $lstAcoes.Add_SelectionChanged({ param($s, $e)
       try {
+        if ($st.Refiltrando) { return }   # o Refiltrar redesenha a fila no fim
         $sel = $lstAcoes.SelectedItem
         if (-not $sel) {
             # Sem seleção: o detalhe anterior continua na tela (como antes); só a fila e o botão são recalculados.
@@ -2309,7 +2501,7 @@ function Invoke-MaintenanceGuiWindow {
         foreach ($it in $lstAcoes.Items) {
             if ($it.Acao.Func -eq $Func) { $it.Definir($Estado, $Cor) }
         }
-        & $renderFila (& $filaEfetiva)   # mostra ✓, ✗ ou … ao lado do item na fila
+        & $renderFila (& $filaVisivel)   # mostra ✓, ✗ ou … ao lado do item na fila
     }
 
     # Encerra a fila: restaura botões e mostra o resultado geral.
@@ -2370,6 +2562,8 @@ function Invoke-MaintenanceGuiWindow {
     # Executar: confirmação única com o resumo da fila (se houver destrutivas), depois a fila no runspace de fundo.
     $executar = {
         if ($st.Handle -or $st.Fila.Count -gt 0) { return }
+        # Busca digitada e ainda não aplicada (atraso de 200 ms): aplica antes, para a fila refletir a lista na tela.
+        if ($timerBusca.IsEnabled) { $timerBusca.Stop(); & $Refiltrar }
         $fila = & $montarFila
         if ($fila.Count -eq 0) { $txtStatus.Text = 'Nada para executar. Marque ações na lista ou selecione uma.'; return }
         $temDestrutiva = @($fila | Where-Object { $_.Acao.Destr }).Count -gt 0
@@ -2384,6 +2578,7 @@ function Invoke-MaintenanceGuiWindow {
         $st.FilaTotal = $fila.Count
         $st.FilaOk = 0; $st.FilaErros = 0; $st.FilaAvisos = 0
         $st.CronometroFila = [System.Diagnostics.Stopwatch]::StartNew()
+        & $atualizarMarcadas   # painel passa a mostrar a fila que roda e trava remover, Limpar, Adicionar e Tirar da fila
         & $iniciarProximo
     }
 
@@ -2397,6 +2592,7 @@ function Invoke-MaintenanceGuiWindow {
             if (Show-GuiPreferences -Owner $window -Prefs $st.Prefs -Catalogo $catalogo) {
                 Save-GuiPrefs -Prefs $st.Prefs
                 $st.TemaAtual = Set-GuiAppearance -Window $window -Prefs $st.Prefs
+                & $recalcularOcultas
                 & $preencherCategorias
                 & $Refiltrar
                 & $renderCards -Recarregar
@@ -2407,25 +2603,33 @@ function Invoke-MaintenanceGuiWindow {
         } catch { Show-GuiHandlerError -Contexto 'Abrir Personalizar' -ErroObj $_ }
     })
 
-    # Tema na barra superior: alterna entre Claro e Escuro (grava na preferência). Alto contraste só muda em Personalizar.
+    # Tema na barra superior: percorre Automático, Claro e Escuro (o rótulo mostra o modo atual; Automático segue o
+    # Windows e continua alcançável). Grava a escolha na preferência. Alto contraste só muda em Personalizar.
     $atualizarBotaoTema = {
-        if ($st.TemaAtual.Nome -eq 'AltoContraste') {
+        if ($st.TemaAtual.Nome -eq 'AltoContraste' -or $st.Prefs.Tema -eq 'AltoContraste') {
             $btnTema.Content = 'Alto contraste'
             $btnTema.IsEnabled = $false
+            # Desabilitado mas legível: opacidade total e cor do texto do tema (o estilo aplicaria 0,45)
+            $btnTema.Opacity = 1
+            $btnTema.SetResourceReference([System.Windows.Controls.Control]::ForegroundProperty, 'Ink')
             $btnTema.ToolTip = 'O alto contraste só muda em Personalizar.'
         } else {
-            $btnTema.Content = if ($st.TemaAtual.Nome -eq 'Escuro') { 'Tema claro' } else { 'Tema escuro' }
+            $btnTema.ClearValue([System.Windows.UIElement]::OpacityProperty)
+            $btnTema.ClearValue([System.Windows.Controls.Control]::ForegroundProperty)
+            $modo = switch ([string]$st.Prefs.Tema) { 'Claro' { 'Claro' } 'Escuro' { 'Escuro' } default { 'Automático' } }
+            $btnTema.Content = "Tema: $modo"
             $btnTema.IsEnabled = $true
-            $btnTema.ToolTip = 'Alternar entre tema claro e escuro'
+            $btnTema.ToolTip = 'Alternar o tema: Automático (segue o Windows), Claro ou Escuro'
         }
+        [System.Windows.Automation.AutomationProperties]::SetName($btnTema, "Alternar tema. Modo atual: $($btnTema.Content)")
     }
     & $atualizarBotaoTema
     $btnTema.Add_Click({ param($s, $e)
         try {
-            $st.Prefs.Tema = if ($st.TemaAtual.Nome -eq 'Escuro') { 'Claro' } else { 'Escuro' }
+            $st.Prefs.Tema = switch ([string]$st.Prefs.Tema) { 'Claro' { 'Escuro' } 'Escuro' { 'Automatico' } default { 'Claro' } }
             Save-GuiPrefs -Prefs $st.Prefs
             $st.TemaAtual = Set-GuiAppearance -Window $window -Prefs $st.Prefs
-            & $renderCards -Recarregar
+            & $renderCards   # remonta com as cores do novo tema, usando o status já carregado
             & $renderLog
             & $atualizarMarcadas
             & $atualizarBotaoTema
@@ -2433,26 +2637,42 @@ function Invoke-MaintenanceGuiWindow {
     })
 
     # Andamento e log recolhível: a barra de progresso e o status continuam visíveis.
+    $definirLogVisivel = {
+        param([bool]$Visivel)
+        $pnlLog.Visibility = if ($Visivel) { 'Visible' } else { 'Collapsed' }
+        $btnLogToggle.Content = if ($Visivel) { 'Recolher' } else { 'Expandir' }
+        & $ajustarAlturas
+    }
     $btnLogToggle.Add_Click({ param($s, $e)
-        try {
-            if ($pnlLog.Visibility -eq 'Visible') {
-                $pnlLog.Visibility = 'Collapsed'
-                $rowLog.MinHeight = 0
-                $rowLog.Height = [System.Windows.GridLength]::Auto
-                $btnLogToggle.Content = 'Expandir'
-            } else {
-                $pnlLog.Visibility = 'Visible'
-                $rowLog.MinHeight = 200
-                $rowLog.Height = New-Object System.Windows.GridLength(3, [System.Windows.GridUnitType]::Star)
-                $btnLogToggle.Content = 'Recolher'
-            }
-        } catch { Show-GuiHandlerError -Contexto 'Recolher log' -ErroObj $_ }
+        try { $st.LogManual = $true; & $definirLogVisivel ($pnlLog.Visibility -ne 'Visible') }
+        catch { Show-GuiHandlerError -Contexto 'Recolher log' -ErroObj $_ }
     })
+
+    # Alturas que dependem da janela: a lista de ações tem rolagem própria (virtualizada) e o log divide o espaço da
+    # coluna lateral com a fila, que nunca fica abaixo do mínimo útil.
+    $ajustarAlturas = {
+        $hMain = [double]$scrMain.ActualHeight
+        if ($hMain -gt 0) { $lstAcoes.Height = [Math]::Max(240, $hMain - 150) }
+        $hCol = $hMain - 32 - 12                              # corpo da janela menos as margens e o espaço entre os cartões da coluna lateral
+        $logAltura = $hCol - 420 - 150                        # sobra depois do mínimo da fila e do cabeçalho/filtros do log
+        $txtLog.Height = [Math]::Max(60, [Math]::Min(180, $logAltura))
+    }
+    # Janela baixa recolhe o log sozinha (e janela alta o reabre), enquanto a pessoa não tiver usado o botão Recolher/Expandir.
+    $window.Add_SizeChanged({ param($s, $e)
+        try {
+            if (-not $st.LogManual) {
+                $deveVer = ([double]$window.ActualHeight -ge 760)
+                if (($pnlLog.Visibility -eq 'Visible') -ne $deveVer) { & $definirLogVisivel $deveVer }
+            }
+            & $ajustarAlturas
+        } catch { Show-GuiHandlerError -Contexto 'Ajustar alturas' -ErroObj $_ }
+    })
+    $scrMain.Add_SizeChanged({ param($s, $e) try { & $ajustarAlturas } catch { Show-GuiHandlerError -Contexto 'Ajustar alturas' -ErroObj $_ } })
 
     # Barra superior: dica da busca e indicação de administrador
     $txtBuscaDica.Text = "Buscar entre $(@($catalogo).Count) ações (Ctrl+F)"
     $ehAdmin = $false
-    try { $ehAdmin = [bool](Test-IsAdmin) } catch { }
+    try { $ehAdmin = [bool](Test-IsAdmin) } catch { $ehAdmin = $false; Write-Verbose "Test-IsAdmin falhou: $($_.Exception.Message)" }
     $txtAdmin.Text = if ($ehAdmin) { "Administrador: $env:COMPUTERNAME" } else { "Sem permissão de administrador: $env:COMPUTERNAME" }
     if (-not $ehAdmin) { $ptAdmin.SetResourceReference([System.Windows.Shapes.Shape]::FillProperty, 'Aviso') }
 
@@ -2505,7 +2725,7 @@ function Invoke-MaintenanceGuiWindow {
                 if ($btnExec.IsEnabled) { $btnExec.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Button]::ClickEvent))) }
                 $e.Handled = $true
             } elseif ($e.Key -eq 'Return' -and -not $ctrl) {
-                $executavel = ($origem -eq $txtBusca) -or ($origem -is [System.Windows.Controls.ListBox]) -or ($origem -is [System.Windows.Controls.ListBoxItem]) -or ($origem -is [System.Windows.Window])
+                $executavel = ($origem -eq $txtBusca) -or ($origem -is [System.Windows.Controls.ListBox]) -or ($origem -is [System.Windows.Controls.ListBoxItem])   # Window fora da lista: um Enter solto nunca executa a fila
                 if ($executavel -and $btnExec.IsEnabled) {
                     $btnExec.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Button]::ClickEvent)))
                     $e.Handled = $true
@@ -2649,6 +2869,10 @@ function Invoke-MaintenanceGuiWindow {
             if ($item.Acao.Func -eq $prefs.UltimaAcao) { $lstAcoes.SelectedItem = $item; break }
         }
     }
+
+    # Janela baixa (ex.: 1366x768 a 125%): o log abre recolhido para a fila e os parâmetros terem altura útil.
+    & $ajustarAlturas
+    if ([double]$window.Height -lt 760) { & $definirLogVisivel $false }
 
     & $anexarLog 'Interface gráfica iniciada. Selecione uma ação no catálogo ou uma rotina completa.' 'info'
     [void]$window.ShowDialog()
